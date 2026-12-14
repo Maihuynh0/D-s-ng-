@@ -1,0 +1,6 @@
+{
+  "name": "RoK Scout",
+  "description": "Tự động dò sương, thu thập hang động và làng bộ lạc trong Rise of Kingdoms với điều khiển nổi và bảo vệ Captcha.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

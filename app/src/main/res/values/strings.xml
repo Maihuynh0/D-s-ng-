@@ -1,0 +1,11 @@
+<resources>
+    <string name="app_name">RoK Scout</string>
+    <string name="accessibility_service_label">RoK Scout — Tự động dò sương</string>
+    <string name="accessibility_service_description">Thực hiện thao tác chạm và vuốt tự động để gửi trinh sát dò sương mù, thu thập hang động và làng bộ lạc trong Rise of Kingdoms theo cấu hình của bạn.</string>
+    <string name="notification_channel_automation">Điều khiển tự động dò sương</string>
+    <string name="notification_channel_captcha">Cảnh báo Captcha khẩn cấp</string>
+    <string name="nav_dashboard">Điều Khiển</string>
+    <string name="nav_config">Cấu Hình</string>
+    <string name="nav_calibration">Hiệu Chuẩn</string>
+    <string name="nav_logs">Nhật Ký</string>
+</resources>
