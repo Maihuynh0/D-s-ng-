@@ -24,12 +24,12 @@ import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.CenterFocusStrong
 import androidx.compose.material.icons.filled.History
+import androidx.compose.material.icons.filled.PhotoCamera
 import androidx.compose.material.icons.filled.Radar
 import androidx.compose.material.icons.filled.Tune
-import androidx.compose.material.icons.outlined.CenterFocusStrong
 import androidx.compose.material.icons.outlined.History
+import androidx.compose.material.icons.outlined.PhotoCamera
 import androidx.compose.material.icons.outlined.Radar
 import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -108,7 +108,7 @@ fun RoKScoutRootApp(
 
     val runtimeState by viewModel.runtimeState.collectAsStateWithLifecycle()
     val config by viewModel.config.collectAsStateWithLifecycle()
-    val calibration by viewModel.calibration.collectAsStateWithLifecycle()
+    val templates by viewModel.templates.collectAsStateWithLifecycle()
     val sessions by viewModel.sessions.collectAsStateWithLifecycle()
     val logs by viewModel.logs.collectAsStateWithLifecycle()
     val totals by viewModel.totals.collectAsStateWithLifecycle()
@@ -178,7 +178,7 @@ fun RoKScoutRootApp(
     val tabs = listOf(
         TopTabItem(NavRoutes.ROUTE_DASHBOARD, "Điều Khiển", Icons.Filled.Radar, Icons.Outlined.Radar, "tab_dashboard"),
         TopTabItem(NavRoutes.ROUTE_CONFIG, "Cấu Hình", Icons.Filled.Tune, Icons.Outlined.Tune, "tab_config"),
-        TopTabItem(NavRoutes.ROUTE_CALIBRATION, "Hiệu Chuẩn", Icons.Filled.CenterFocusStrong, Icons.Outlined.CenterFocusStrong, "tab_calibration"),
+        TopTabItem(NavRoutes.ROUTE_CALIBRATION, "Mẫu Nút", Icons.Filled.PhotoCamera, Icons.Outlined.PhotoCamera, "tab_calibration"),
         TopTabItem(NavRoutes.ROUTE_LOGS, "Nhật Ký", Icons.Filled.History, Icons.Outlined.History, "tab_logs")
     )
 
@@ -290,6 +290,7 @@ fun RoKScoutRootApp(
                             DashboardScreen(
                                 runtimeState = runtimeState,
                                 config = config,
+                                templates = templates,
                                 totals = totals,
                                 onRequestAccessibility = ::requestAccessibility,
                                 onRequestOverlay = ::requestOverlay,
@@ -318,6 +319,13 @@ fun RoKScoutRootApp(
                                             Toast.LENGTH_SHORT
                                         ).show()
                                         requestAccessibility()
+                                    } else if (!runtimeState.permissions.mediaProjectionGranted && !runtimeState.phase.isActive) {
+                                        Toast.makeText(
+                                            context,
+                                            "Vui lòng bật quyền Quay chụp màn hình để quét trực tiếp trong game.",
+                                            Toast.LENGTH_SHORT
+                                        ).show()
+                                        requestScreenCapture()
                                     } else {
                                         viewModel.toggleAutomation()
                                     }
@@ -331,6 +339,7 @@ fun RoKScoutRootApp(
                                         ).show()
                                     }
                                 },
+                                onOpenTemplatesTab = { navigateToTab(NavRoutes.ROUTE_CALIBRATION) },
                                 onTestScreenScan = { viewModel.testScreenScan() },
                                 onTestCaptchaAlert = { viewModel.testCaptchaAlert() }
                             )
@@ -344,7 +353,8 @@ fun RoKScoutRootApp(
                                 onSweepPatternChange = viewModel::setSweepPattern,
                                 onCollectCavesChange = viewModel::setCollectCaves,
                                 onCollectVillagesChange = viewModel::setCollectVillages,
-                                onDelayRangeChange = viewModel::setDelayRange,
+                                onStepTimingChange = viewModel::setStepTiming,
+                                onTemplateMatchSettingsChange = viewModel::setTemplateMatchSettings,
                                 onJitterChange = viewModel::setJitterRadius,
                                 onAutoBreakChange = viewModel::setAutoBreak,
                                 onCaptchaSettingsChange = viewModel::setCaptchaSettings
@@ -353,23 +363,30 @@ fun RoKScoutRootApp(
 
                         composable(NavRoutes.ROUTE_CALIBRATION) {
                             CalibrationScreen(
-                                calibration = calibration,
+                                templates = templates,
                                 runtimeState = runtimeState,
-                                onSelectPreset = viewModel::applyCalibrationPreset,
-                                onSelectTargetKey = viewModel::selectCalibrationKey,
-                                onUpdatePoint = viewModel::updateCalibrationPoint,
-                                onToggleCalibrationOverlay = { key ->
+                                onSelectTemplateKey = viewModel::selectTemplateKey,
+                                onToggleCaptureOverlay = { key ->
                                     if (!runtimeState.permissions.overlayEnabled) {
                                         Toast.makeText(
                                             context,
-                                            "Cần quyền Hiển thị trên ứng dụng khác để mở điểm ngắm nổi.",
+                                            "Cần quyền Hiển thị trên ứng dụng khác để mở khung chụp nút.",
                                             Toast.LENGTH_SHORT
                                         ).show()
                                         requestOverlay()
+                                    } else if (!runtimeState.permissions.mediaProjectionGranted) {
+                                        Toast.makeText(
+                                            context,
+                                            "Cần quyền Quay chụp màn hình để chụp ảnh nút trong game.",
+                                            Toast.LENGTH_SHORT
+                                        ).show()
+                                        requestScreenCapture()
                                     } else {
-                                        viewModel.toggleCalibrationOverlay(key)
+                                        viewModel.toggleCaptureOverlay(key)
                                     }
-                                }
+                                },
+                                onDeleteTemplate = viewModel::deleteTemplate,
+                                onTestLiveScan = { viewModel.testScreenScan() }
                             )
                         }
 

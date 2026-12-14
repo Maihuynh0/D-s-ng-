@@ -22,12 +22,13 @@ import android.view.WindowManager
 import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.TextView
+import android.widget.Toast
 import androidx.core.app.NotificationCompat
 import com.example.MainActivity
 import com.example.R
 import com.example.RoKScoutApplication
 import com.example.data.model.AutomationRuntimeState
-import com.example.data.model.CalibrationTargetKey
+import com.example.data.model.ButtonTemplateKey
 import com.example.data.model.EnginePhase
 import com.example.data.model.ScoutStatus
 import com.example.engine.CaptchaAlertManager
@@ -36,7 +37,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
-import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlin.math.abs
 
@@ -56,16 +57,16 @@ class FloatingOverlayService : Service() {
     private var quickTitleText: TextView? = null
     private var quickStatsText: TextView? = null
     private var quickToggleBtn: TextView? = null
-    private var quickScanBtn: TextView? = null
-    private var quickCalBtn: TextView? = null
     private var isQuickBarExpanded = false
 
-    private var crosshairView: View? = null
-    private var crosshairParams: WindowManager.LayoutParams? = null
-    private var crosshairTitleText: TextView? = null
-    private var calibrationBarView: View? = null
-    private var calibrationBarParams: WindowManager.LayoutParams? = null
-    private var calActiveKeyLabel: TextView? = null
+    private var captureBoxView: View? = null
+    private var captureBoxParams: WindowManager.LayoutParams? = null
+    private var captureBoxTagText: TextView? = null
+    private var captureBarView: View? = null
+    private var captureBarParams: WindowManager.LayoutParams? = null
+    private var captureActiveKeyLabel: TextView? = null
+    private var captureSizeBtn: TextView? = null
+    private var currentBoxSizeLevel: Int = -1
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -158,10 +159,13 @@ class FloatingOverlayService : Service() {
         bubbleCountLabel = label
         inner.addView(label)
 
-        container.addView(inner, FrameLayout.LayoutParams(
-            FrameLayout.LayoutParams.MATCH_PARENT,
-            FrameLayout.LayoutParams.MATCH_PARENT
-        ))
+        container.addView(
+            inner,
+            FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.MATCH_PARENT
+            )
+        )
 
         val params = WindowManager.LayoutParams(
             sizePx,
@@ -227,11 +231,7 @@ class FloatingOverlayService : Service() {
     }
 
     private fun toggleQuickBar() {
-        if (isQuickBarExpanded) {
-            hideQuickBar()
-        } else {
-            showQuickBar()
-        }
+        if (isQuickBarExpanded) hideQuickBar() else showQuickBar()
     }
 
     private fun showQuickBar() {
@@ -244,7 +244,7 @@ class FloatingOverlayService : Service() {
             background = GradientDrawable().apply {
                 shape = GradientDrawable.RECTANGLE
                 cornerRadius = dp(16).toFloat()
-                setColor(Color.parseColor("#F0141923"))
+                setColor(Color.parseColor("#F2141923"))
                 setStroke(dp(1), Color.parseColor("#2A3447"))
             }
             elevation = dp(10).toFloat()
@@ -260,7 +260,7 @@ class FloatingOverlayService : Service() {
         card.addView(title)
 
         val stats = TextView(this).apply {
-            text = "Sương: 0 • Hang/Làng: 0"
+            text = "Sương: 0 • Hang: 0 • Làng: 0"
             setTextColor(Color.parseColor("#A7B4C8"))
             textSize = 11f
             setPadding(0, dp(2), 0, dp(8))
@@ -298,28 +298,36 @@ class FloatingOverlayService : Service() {
             }
         }
         quickToggleBtn = toggleBtn
-        btnRow.addView(toggleBtn, LinearLayout.LayoutParams(
-            LinearLayout.LayoutParams.WRAP_CONTENT,
-            LinearLayout.LayoutParams.WRAP_CONTENT
-        ).apply { marginEnd = dp(6) })
+        btnRow.addView(
+            toggleBtn,
+            LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { marginEnd = dp(6) }
+        )
 
-        val scanBtn = makeActionChip("Quét thử", "#1C2331", "#F3F6FC") {
+        val scanBtn = makeActionChip("Quét game", "#1C2331", "#F3F6FC") {
             coordinator.triggerDiagnosticScanAndCaptchaTest(simulateCaptcha = false)
         }
-        quickScanBtn = scanBtn
-        btnRow.addView(scanBtn, LinearLayout.LayoutParams(
-            LinearLayout.LayoutParams.WRAP_CONTENT,
-            LinearLayout.LayoutParams.WRAP_CONTENT
-        ).apply { marginEnd = dp(6) })
+        btnRow.addView(
+            scanBtn,
+            LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { marginEnd = dp(6) }
+        )
 
-        val calBtn = makeActionChip("Ngắm", "#1C2331", "#E8B949") {
-            coordinator.toggleCalibrationOverlay()
+        val capBtn = makeActionChip("Chụp nút", "#1C2331", "#E8B949") {
+            coordinator.toggleCaptureOverlay()
+            hideQuickBar()
         }
-        quickCalBtn = calBtn
-        btnRow.addView(calBtn, LinearLayout.LayoutParams(
-            LinearLayout.LayoutParams.WRAP_CONTENT,
-            LinearLayout.LayoutParams.WRAP_CONTENT
-        ).apply { marginEnd = dp(6) })
+        btnRow.addView(
+            capBtn,
+            LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { marginEnd = dp(6) }
+        )
 
         val closeBtn = makeActionChip("Tắt", "#3D1822", "#FF5468") {
             coordinator.stopFloatingOverlay()
@@ -356,7 +364,7 @@ class FloatingOverlayService : Service() {
         qParams.x = if (bParams.x < screenW / 2) {
             bParams.x + dp(64)
         } else {
-            (bParams.x - dp(290)).coerceAtLeast(dp(8))
+            (bParams.x - dp(300)).coerceAtLeast(dp(8))
         }
         runCatching { windowManager.updateViewLayout(qView, qParams) }
     }
@@ -368,52 +376,72 @@ class FloatingOverlayService : Service() {
         isQuickBarExpanded = false
     }
 
+    private fun boxDimensionsForLevel(level: Int): Pair<Int, Int> = when (level) {
+        0 -> dp(74) to dp(58)
+        2 -> dp(210) to dp(96)
+        else -> dp(126) to dp(68)
+    }
+
+    private fun sizeLabelForLevel(level: Int): String = when (level) {
+        0 -> "Cỡ: Nhỏ"
+        2 -> "Cỡ: Lớn"
+        else -> "Cỡ: Vừa"
+    }
+
     @SuppressLint("ClickableViewAccessibility")
-    private fun showCalibrationCrosshair(key: CalibrationTargetKey) {
+    private fun showCaptureOverlay(key: ButtonTemplateKey, sizeLevel: Int) {
         val coordinator = RoKScoutApplication.instance.coordinator
         val (screenW, screenH) = coordinator.getScreenDimensions()
+        val (boxW, boxH) = boxDimensionsForLevel(sizeLevel)
 
-        if (crosshairView == null) {
-            val targetSize = dp(52)
-            val targetRoot = FrameLayout(this).apply {
+        if (captureBoxView == null) {
+            val boxRoot = FrameLayout(this).apply {
                 background = GradientDrawable().apply {
-                    shape = GradientDrawable.OVAL
-                    setColor(Color.parseColor("#33E8B949"))
-                    setStroke(dp(2), Color.parseColor("#E8B949"))
+                    shape = GradientDrawable.RECTANGLE
+                    cornerRadius = dp(10).toFloat()
+                    setColor(Color.parseColor("#24E8B949"))
+                    setStroke(dp(2), Color.parseColor("#E8B949"), dp(8).toFloat(), dp(4).toFloat())
                 }
             }
-            val centerDot = View(this).apply {
-                background = GradientDrawable().apply {
-                    shape = GradientDrawable.OVAL
-                    setColor(Color.parseColor("#FF5468"))
-                }
-            }
-            targetRoot.addView(centerDot, FrameLayout.LayoutParams(dp(10), dp(10), Gravity.CENTER))
 
-            val tag = TextView(this).apply {
+            val badge = TextView(this).apply {
                 text = key.shortCode
-                setTextColor(Color.parseColor("#FFFFFF"))
+                setTextColor(Color.parseColor("#0B0E14"))
                 textSize = 10f
                 typeface = Typeface.DEFAULT_BOLD
-                gravity = Gravity.CENTER_HORIZONTAL
+                setPadding(dp(6), dp(2), dp(6), dp(2))
+                background = GradientDrawable().apply {
+                    cornerRadius = dp(6).toFloat()
+                    setColor(Color.parseColor("#E8B949"))
+                }
             }
-            crosshairTitleText = tag
-            targetRoot.addView(tag, FrameLayout.LayoutParams(
-                FrameLayout.LayoutParams.WRAP_CONTENT,
-                FrameLayout.LayoutParams.WRAP_CONTENT,
-                Gravity.TOP or Gravity.CENTER_HORIZONTAL
-            ))
+            captureBoxTagText = badge
+            boxRoot.addView(
+                badge,
+                FrameLayout.LayoutParams(
+                    FrameLayout.LayoutParams.WRAP_CONTENT,
+                    FrameLayout.LayoutParams.WRAP_CONTENT,
+                    Gravity.TOP or Gravity.START
+                ).apply {
+                    topMargin = dp(4)
+                    marginStart = dp(4)
+                }
+            )
+
+            val savedInfo = RoKScoutApplication.instance.templateStorage.templatesFlow.value[key]
+            val initCx = ((savedInfo?.anchorXRatio ?: key.defaultAnchorX) * screenW).toInt()
+            val initCy = ((savedInfo?.anchorYRatio ?: key.defaultAnchorY) * screenH).toInt()
 
             val params = WindowManager.LayoutParams(
-                targetSize,
-                targetSize,
+                boxW,
+                boxH,
                 overlayLayoutType(),
                 WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
                 PixelFormat.TRANSLUCENT
             ).apply {
                 gravity = Gravity.TOP or Gravity.START
-                x = (screenW * 0.5f - targetSize / 2f).toInt()
-                y = (screenH * 0.5f - targetSize / 2f).toInt()
+                x = (initCx - boxW / 2).coerceIn(0, (screenW - boxW).coerceAtLeast(0))
+                y = (initCy - boxH / 2).coerceIn(0, (screenH - boxH).coerceAtLeast(0))
             }
 
             var initX = 0
@@ -421,7 +449,7 @@ class FloatingOverlayService : Service() {
             var touchX = 0f
             var touchY = 0f
 
-            targetRoot.setOnTouchListener { _, event ->
+            boxRoot.setOnTouchListener { _, event ->
                 when (event.action) {
                     MotionEvent.ACTION_DOWN -> {
                         initX = params.x
@@ -431,33 +459,46 @@ class FloatingOverlayService : Service() {
                         true
                     }
                     MotionEvent.ACTION_MOVE -> {
-                        params.x = (initX + (event.rawX - touchX).toInt()).coerceIn(0, screenW - targetSize)
-                        params.y = (initY + (event.rawY - touchY).toInt()).coerceIn(0, screenH - targetSize)
-                        runCatching { windowManager.updateViewLayout(targetRoot, params) }
+                        params.x = (initX + (event.rawX - touchX).toInt()).coerceIn(0, (screenW - params.width).coerceAtLeast(0))
+                        params.y = (initY + (event.rawY - touchY).toInt()).coerceIn(0, (screenH - params.height).coerceAtLeast(0))
+                        runCatching { windowManager.updateViewLayout(boxRoot, params) }
                         true
                     }
                     else -> false
                 }
             }
 
-            crosshairView = targetRoot
-            crosshairParams = params
-            windowManager.addView(targetRoot, params)
-            positionCrosshairToSaved(key)
+            captureBoxView = boxRoot
+            captureBoxParams = params
+            currentBoxSizeLevel = sizeLevel
+            windowManager.addView(boxRoot, params)
         } else {
-            crosshairTitleText?.text = key.shortCode
-            positionCrosshairToSaved(key)
+            captureBoxTagText?.text = key.shortCode
+            if (currentBoxSizeLevel != sizeLevel) {
+                currentBoxSizeLevel = sizeLevel
+                val bParams = captureBoxParams
+                val bView = captureBoxView
+                if (bParams != null && bView != null) {
+                    val cx = bParams.x + bParams.width / 2
+                    val cy = bParams.y + bParams.height / 2
+                    bParams.width = boxW
+                    bParams.height = boxH
+                    bParams.x = (cx - boxW / 2).coerceIn(0, (screenW - boxW).coerceAtLeast(0))
+                    bParams.y = (cy - boxH / 2).coerceIn(0, (screenH - boxH).coerceAtLeast(0))
+                    runCatching { windowManager.updateViewLayout(bView, bParams) }
+                }
+            }
         }
 
-        if (calibrationBarView == null) {
+        if (captureBarView == null) {
             val bar = LinearLayout(this).apply {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
-                setPadding(dp(12), dp(8), dp(12), dp(8))
+                setPadding(dp(10), dp(8), dp(10), dp(8))
                 background = GradientDrawable().apply {
                     shape = GradientDrawable.RECTANGLE
                     cornerRadius = dp(14).toFloat()
-                    setColor(Color.parseColor("#F2141923"))
+                    setColor(Color.parseColor("#F5141923"))
                     setStroke(dp(1), Color.parseColor("#E8B949"))
                 }
             }
@@ -465,22 +506,25 @@ class FloatingOverlayService : Service() {
             val label = TextView(this).apply {
                 text = key.titleVi
                 setTextColor(Color.parseColor("#F3F6FC"))
-                textSize = 12f
+                textSize = 11f
                 typeface = Typeface.DEFAULT_BOLD
             }
-            calActiveKeyLabel = label
-            bar.addView(label, LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.WRAP_CONTENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT
-            ).apply { marginEnd = dp(10) })
+            captureActiveKeyLabel = label
+            bar.addView(
+                label,
+                LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.WRAP_CONTENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                ).apply { marginEnd = dp(8) }
+            )
 
-            fun calBtn(textLabel: String, bg: String, fg: String, action: () -> Unit): TextView {
+            fun barBtn(textLabel: String, bg: String, fg: String, action: () -> Unit): TextView {
                 return TextView(this).apply {
                     text = textLabel
                     setTextColor(Color.parseColor(fg))
                     textSize = 11f
                     typeface = Typeface.DEFAULT_BOLD
-                    setPadding(dp(9), dp(6), dp(9), dp(6))
+                    setPadding(dp(8), dp(6), dp(8), dp(6))
                     background = GradientDrawable().apply {
                         cornerRadius = dp(8).toFloat()
                         setColor(Color.parseColor(bg))
@@ -489,35 +533,46 @@ class FloatingOverlayService : Service() {
                 }
             }
 
-            bar.addView(calBtn("Đổi điểm", "#1C2331", "#E8B949") {
-                val entries = CalibrationTargetKey.entries
-                val current = coordinator.runtimeState.value.activeCalibrationKey
-                val next = entries[(entries.indexOf(current) + 1) % entries.size]
-                coordinator.selectCalibrationKey(next)
-            }, LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.WRAP_CONTENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT
-            ).apply { marginEnd = dp(6) })
+            bar.addView(
+                barBtn("Đổi nút", "#1C2331", "#E8B949") {
+                    val entries = ButtonTemplateKey.entries
+                    val current = coordinator.runtimeState.value.activeTemplateKey
+                    val next = entries[(entries.indexOf(current) + 1) % entries.size]
+                    coordinator.selectTemplateKey(next)
+                },
+                LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.WRAP_CONTENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                ).apply { marginEnd = dp(5) }
+            )
 
-            bar.addView(calBtn("Lưu vị trí", "#2EE59D", "#0B0E14") {
-                val cParams = crosshairParams ?: return@calBtn
-                val cView = crosshairView ?: return@calBtn
-                val (w, h) = coordinator.getScreenDimensions()
-                val centerX = (cParams.x + cView.width / 2f) / w.toFloat()
-                val centerY = (cParams.y + cView.height / 2f) / h.toFloat()
-                coordinator.saveCalibrationPoint(
-                    coordinator.runtimeState.value.activeCalibrationKey,
-                    centerX,
-                    centerY
-                )
-            }, LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.WRAP_CONTENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT
-            ).apply { marginEnd = dp(6) })
+            val sizeBtn = barBtn(sizeLabelForLevel(sizeLevel), "#1C2331", "#A7B4C8") {
+                coordinator.cycleCaptureBoxSize()
+            }
+            captureSizeBtn = sizeBtn
+            bar.addView(
+                sizeBtn,
+                LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.WRAP_CONTENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                ).apply { marginEnd = dp(5) }
+            )
 
-            bar.addView(calBtn("Đóng", "#3D1822", "#FF5468") {
-                coordinator.toggleCalibrationOverlay()
-            })
+            bar.addView(
+                barBtn("Chụp & Lưu", "#2EE59D", "#0B0E14") {
+                    performCleanButtonCapture()
+                },
+                LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.WRAP_CONTENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                ).apply { marginEnd = dp(5) }
+            )
+
+            bar.addView(
+                barBtn("Đóng", "#3D1822", "#FF5468") {
+                    coordinator.toggleCaptureOverlay()
+                }
+            )
 
             val barParams = WindowManager.LayoutParams(
                 WindowManager.LayoutParams.WRAP_CONTENT,
@@ -527,39 +582,77 @@ class FloatingOverlayService : Service() {
                 PixelFormat.TRANSLUCENT
             ).apply {
                 gravity = Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
-                y = dp(32)
+                y = dp(24)
             }
 
-            calibrationBarView = bar
-            calibrationBarParams = barParams
+            captureBarView = bar
+            captureBarParams = barParams
             windowManager.addView(bar, barParams)
         } else {
-            calActiveKeyLabel?.text = key.titleVi
+            captureActiveKeyLabel?.text = key.titleVi
+            captureSizeBtn?.text = sizeLabelForLevel(sizeLevel)
         }
     }
 
-    private fun positionCrosshairToSaved(key: CalibrationTargetKey) {
+    private fun performCleanButtonCapture() {
+        val coordinator = RoKScoutApplication.instance.coordinator
+        if (!ScreenCaptureService.isProjectionActive()) {
+            Toast.makeText(
+                this,
+                "Hãy cấp quyền Quay chụp màn hình trong app RoK Scout trước khi chụp nút!",
+                Toast.LENGTH_SHORT
+            ).show()
+            return
+        }
+        val bParams = captureBoxParams ?: return
+        val activeKey = coordinator.runtimeState.value.activeTemplateKey
+        val (screenW, screenH) = coordinator.getScreenDimensions()
+
+        val leftRatio = (bParams.x.toFloat() / screenW.toFloat()).coerceIn(0f, 0.95f)
+        val topRatio = (bParams.y.toFloat() / screenH.toFloat()).coerceIn(0f, 0.95f)
+        val rightRatio = ((bParams.x + bParams.width).toFloat() / screenW.toFloat()).coerceIn(leftRatio + 0.03f, 1f)
+        val bottomRatio = ((bParams.y + bParams.height).toFloat() / screenH.toFloat()).coerceIn(topRatio + 0.03f, 1f)
+
         serviceScope.launch {
-            val profile = RoKScoutApplication.instance.preferencesRepository.calibrationFlow.first()
-            val pt = profile.pointFor(key)
-            val (screenW, screenH) = RoKScoutApplication.instance.coordinator.getScreenDimensions()
-            val cView = crosshairView ?: return@launch
-            val cParams = crosshairParams ?: return@launch
-            val halfW = if (cView.width > 0) cView.width / 2 else dp(26)
-            val halfH = if (cView.height > 0) cView.height / 2 else dp(26)
-            cParams.x = (pt.toPixelX(screenW) - halfW).toInt().coerceIn(0, screenW - halfW * 2)
-            cParams.y = (pt.toPixelY(screenH) - halfH).toInt().coerceIn(0, screenH - halfH * 2)
-            runCatching { windowManager.updateViewLayout(cView, cParams) }
+            try {
+                // Temporarily hide overlay frames so captured button image is 100% clean
+                captureBoxView?.visibility = View.INVISIBLE
+                captureBarView?.visibility = View.INVISIBLE
+                bubbleView?.visibility = View.INVISIBLE
+                quickBarView?.visibility = View.INVISIBLE
+                delay(180L)
+
+                val saved = coordinator.captureButtonFromGameScreen(
+                    key = activeKey,
+                    leftRatio = leftRatio,
+                    topRatio = topRatio,
+                    rightRatio = rightRatio,
+                    bottomRatio = bottomRatio
+                )
+
+                val msg = if (saved) {
+                    "Đã chụp & lưu mẫu: ${activeKey.titleVi}"
+                } else {
+                    "Không lấy được khung hình game — thử lại!"
+                }
+                Toast.makeText(this@FloatingOverlayService, msg, Toast.LENGTH_SHORT).show()
+            } finally {
+                captureBoxView?.visibility = View.VISIBLE
+                captureBarView?.visibility = View.VISIBLE
+                bubbleView?.visibility = View.VISIBLE
+                quickBarView?.visibility = View.VISIBLE
+            }
         }
     }
 
-    private fun hideCalibrationCrosshair() {
-        crosshairView?.let { runCatching { windowManager.removeView(it) } }
-        crosshairView = null
-        crosshairParams = null
-        calibrationBarView?.let { runCatching { windowManager.removeView(it) } }
-        calibrationBarView = null
-        calibrationBarParams = null
+    private fun hideCaptureOverlay() {
+        captureBoxView?.let { runCatching { windowManager.removeView(it) } }
+        captureBoxView = null
+        captureBoxParams = null
+        captureBarView?.let { runCatching { windowManager.removeView(it) } }
+        captureBarView = null
+        captureBarParams = null
+        currentBoxSizeLevel = -1
     }
 
     private fun observeRuntimeState() {
@@ -570,10 +663,10 @@ class FloatingOverlayService : Service() {
                 if (isQuickBarExpanded) {
                     updateQuickBarVisuals(state)
                 }
-                if (state.calibrationOverlayActive) {
-                    showCalibrationCrosshair(state.activeCalibrationKey)
+                if (state.captureOverlayActive) {
+                    showCaptureOverlay(state.activeTemplateKey, state.captureBoxSizeLevel)
                 } else {
-                    hideCalibrationCrosshair()
+                    hideCaptureOverlay()
                 }
             }
         }
@@ -630,7 +723,7 @@ class FloatingOverlayService : Service() {
 
     private fun removeAllOverlays() {
         hideQuickBar()
-        hideCalibrationCrosshair()
+        hideCaptureOverlay()
         bubbleView?.let { runCatching { windowManager.removeView(it) } }
         bubbleView = null
         bubbleParams = null
@@ -655,7 +748,7 @@ class FloatingOverlayService : Service() {
         return NotificationCompat.Builder(this, CaptchaAlertManager.CHANNEL_AUTOMATION_ID)
             .setSmallIcon(R.drawable.ic_launcher_foreground)
             .setContentTitle("Bong bóng điều khiển RoK Scout đang bật")
-            .setContentText("Chạm bong bóng trong game để mở thanh điều khiển nhanh")
+            .setContentText("Chạm bong bóng trong game để chụp nút hoặc chạy tự động")
             .setOngoing(true)
             .setContentIntent(pending)
             .build()

@@ -5,15 +5,16 @@ import androidx.lifecycle.viewModelScope
 import com.example.RoKScoutApplication
 import com.example.data.local.ExplorationRepository
 import com.example.data.local.PreferencesRepository
+import com.example.data.local.TemplateStorage
 import com.example.data.model.AutomationConfig
 import com.example.data.model.AutomationRuntimeState
+import com.example.data.model.ButtonTemplateInfo
+import com.example.data.model.ButtonTemplateKey
 import com.example.data.model.CalibrationPresets
 import com.example.data.model.CalibrationProfile
-import com.example.data.model.CalibrationTargetKey
 import com.example.data.model.ExplorationLogEntity
 import com.example.data.model.ExplorationMode
 import com.example.data.model.ExplorationSessionEntity
-import com.example.data.model.NormalizedPoint
 import com.example.data.model.SweepPattern
 import com.example.engine.AutomationCoordinator
 import kotlinx.coroutines.flow.SharingStarted
@@ -32,10 +33,13 @@ data class TotalsSummary(
 class MainViewModel(
     private val preferencesRepository: PreferencesRepository = RoKScoutApplication.instance.preferencesRepository,
     private val explorationRepository: ExplorationRepository = RoKScoutApplication.instance.explorationRepository,
+    private val templateStorage: TemplateStorage = RoKScoutApplication.instance.templateStorage,
     private val coordinator: AutomationCoordinator = RoKScoutApplication.instance.coordinator
 ) : ViewModel() {
 
     val runtimeState: StateFlow<AutomationRuntimeState> = coordinator.runtimeState
+
+    val templates: StateFlow<Map<ButtonTemplateKey, ButtonTemplateInfo>> = templateStorage.templatesFlow
 
     val config: StateFlow<AutomationConfig> = preferencesRepository.configFlow
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), AutomationConfig())
@@ -108,17 +112,32 @@ class MainViewModel(
         }
     }
 
-    fun setDelayRange(minMs: Int, maxMs: Int) {
+    fun setStepTiming(stepIntervalMs: Int, postTapSettleMs: Int, cycleCooldownMs: Int) {
         viewModelScope.launch {
             preferencesRepository.updateConfig {
-                it.copy(minDelayMs = minMs, maxDelayMs = maxMs.coerceAtLeast(minMs + 100))
+                it.copy(
+                    stepIntervalMs = stepIntervalMs.coerceIn(800, 4000),
+                    postTapSettleMs = postTapSettleMs.coerceIn(600, 3500),
+                    cycleCooldownMs = cycleCooldownMs.coerceIn(1200, 6000)
+                )
+            }
+        }
+    }
+
+    fun setTemplateMatchSettings(threshold: Float, strictOnly: Boolean) {
+        viewModelScope.launch {
+            preferencesRepository.updateConfig {
+                it.copy(
+                    matchThreshold = threshold.coerceIn(0.60f, 0.92f),
+                    strictTemplateOnly = strictOnly
+                )
             }
         }
     }
 
     fun setJitterRadius(radiusPx: Int) {
         viewModelScope.launch {
-            preferencesRepository.updateConfig { it.copy(jitterRadiusPx = radiusPx.coerceIn(0, 40)) }
+            preferencesRepository.updateConfig { it.copy(jitterRadiusPx = radiusPx.coerceIn(0, 24)) }
         }
     }
 
@@ -140,29 +159,17 @@ class MainViewModel(
                 it.copy(
                     captchaAlertSound = sound,
                     captchaAlertVibration = vibration,
-                    captchaSensitivity = sensitivity.coerceIn(0.4f, 0.95f)
+                    captchaSensitivity = sensitivity.coerceIn(0.45f, 0.95f)
                 )
             }
         }
     }
 
-    fun applyCalibrationPreset(presetId: String) {
-        viewModelScope.launch {
-            preferencesRepository.applyPreset(presetId)
-            preferencesRepository.updateConfig { it.copy(selectedPresetId = presetId) }
-        }
-    }
+    fun selectTemplateKey(key: ButtonTemplateKey) = coordinator.selectTemplateKey(key)
 
-    fun selectCalibrationKey(key: CalibrationTargetKey) = coordinator.selectCalibrationKey(key)
+    fun toggleCaptureOverlay(key: ButtonTemplateKey? = null) = coordinator.toggleCaptureOverlay(key)
 
-    fun toggleCalibrationOverlay(key: CalibrationTargetKey? = null) =
-        coordinator.toggleCalibrationOverlay(key)
-
-    fun updateCalibrationPoint(key: CalibrationTargetKey, xRatio: Float, yRatio: Float) {
-        viewModelScope.launch {
-            preferencesRepository.updateCalibrationPoint(key, NormalizedPoint(xRatio, yRatio))
-        }
-    }
+    fun deleteTemplate(key: ButtonTemplateKey) = coordinator.deleteTemplate(key)
 
     fun clearHistory() {
         viewModelScope.launch {

@@ -24,11 +24,13 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Launch
 import androidx.compose.material.icons.filled.AccessibilityNew
+import androidx.compose.material.icons.filled.AddAPhoto
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Explore
 import androidx.compose.material.icons.filled.Layers
 import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.Pause
+import androidx.compose.material.icons.filled.PhotoCamera
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Radar
 import androidx.compose.material.icons.filled.ScreenshotMonitor
@@ -62,16 +64,16 @@ import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.data.model.AutomationConfig
 import com.example.data.model.AutomationRuntimeState
+import com.example.data.model.ButtonTemplateInfo
+import com.example.data.model.ButtonTemplateKey
 import com.example.data.model.EnginePhase
 import com.example.data.model.ScoutSlotState
 import com.example.data.model.ScoutStatus
 import com.example.ui.TotalsSummary
 import com.example.ui.theme.AlertCrimson
-import com.example.ui.theme.AlertCrimsonContainer
 import com.example.ui.theme.CommanderGold
 import com.example.ui.theme.ObsidianBackground
 import com.example.ui.theme.RadarEmerald
-import com.example.ui.theme.RadarEmeraldContainer
 import com.example.ui.theme.TacticalAmber
 import com.example.ui.theme.TacticalOutline
 import com.example.ui.theme.TacticalSurface
@@ -83,6 +85,7 @@ import com.example.ui.theme.TextSecondary
 fun DashboardScreen(
     runtimeState: AutomationRuntimeState,
     config: AutomationConfig,
+    templates: Map<ButtonTemplateKey, ButtonTemplateInfo>,
     totals: TotalsSummary,
     onRequestAccessibility: () -> Unit,
     onRequestOverlay: () -> Unit,
@@ -91,6 +94,7 @@ fun DashboardScreen(
     onToggleOverlay: () -> Unit,
     onToggleAutomation: () -> Unit,
     onLaunchRoK: () -> Unit,
+    onOpenTemplatesTab: () -> Unit,
     onTestScreenScan: () -> Unit,
     onTestCaptchaAlert: () -> Unit,
     modifier: Modifier = Modifier
@@ -113,6 +117,14 @@ fun DashboardScreen(
                     onToggleOverlay = onToggleOverlay,
                     onToggleAutomation = onToggleAutomation,
                     onLaunchRoK = onLaunchRoK
+                )
+            }
+
+            item {
+                TemplateReadinessCard(
+                    templates = templates,
+                    config = config,
+                    onOpenTemplatesTab = onOpenTemplatesTab
                 )
             }
 
@@ -146,6 +158,79 @@ fun DashboardScreen(
             }
 
             item { Spacer(modifier = Modifier.height(16.dp)) }
+        }
+    }
+}
+
+@Composable
+private fun TemplateReadinessCard(
+    templates: Map<ButtonTemplateKey, ButtonTemplateInfo>,
+    config: AutomationConfig,
+    onOpenTemplatesTab: () -> Unit
+) {
+    val requiredKeys = ButtonTemplateKey.entries.filter { it.isRequiredForFogLoop }
+    val capturedCount = requiredKeys.count { templates[it]?.isCaptured == true }
+    val allReady = capturedCount == requiredKeys.size
+
+    Surface(
+        color = TacticalSurface,
+        shape = RoundedCornerShape(16.dp),
+        border = BorderStroke(
+            1.dp,
+            if (allReady) RadarEmerald.copy(alpha = 0.5f) else CommanderGold.copy(alpha = 0.65f)
+        )
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Icon(
+                imageVector = Icons.Filled.PhotoCamera,
+                contentDescription = null,
+                tint = if (allReady) RadarEmerald else CommanderGold,
+                modifier = Modifier.size(26.dp)
+            )
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = if (allReady) {
+                        "Đã đủ $capturedCount/${requiredKeys.size} ảnh mẫu nút"
+                    } else {
+                        "Cần chụp ảnh nút trong game ($capturedCount/${requiredKeys.size})"
+                    },
+                    style = MaterialTheme.typography.titleSmall,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+                Text(
+                    text = "Giãn cách nút: ${config.stepIntervalMs}ms • Chờ mở bảng: ${config.postTapSettleMs}ms",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = TextSecondary
+                )
+            }
+            FilledTonalButton(
+                onClick = onOpenTemplatesTab,
+                modifier = Modifier
+                    .height(48.dp)
+                    .testTag("open_templates_button"),
+                colors = ButtonDefaults.filledTonalButtonColors(
+                    containerColor = if (allReady) RadarEmerald.copy(alpha = 0.16f) else CommanderGold.copy(alpha = 0.2f),
+                    contentColor = if (allReady) RadarEmerald else CommanderGold
+                ),
+                shape = RoundedCornerShape(10.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.AddAPhoto,
+                    contentDescription = null,
+                    modifier = Modifier.size(16.dp)
+                )
+                Spacer(modifier = Modifier.width(4.dp))
+                Text(
+                    text = if (allReady) "Xem mẫu" else "Chụp nút",
+                    style = MaterialTheme.typography.labelLarge
+                )
+            }
         }
     }
 }
@@ -467,7 +552,7 @@ private fun PermissionChecklistCard(
             PermissionRowItem(
                 icon = Icons.Filled.AccessibilityNew,
                 title = "Trợ năng (AccessibilityService)",
-                subtitle = "Chạm và vuốt tự nhiên với Anti-ban",
+                subtitle = "Chạm chính xác vào nút đã nhận diện trên màn hình",
                 granted = perms.accessibilityEnabled,
                 buttonTag = "grant_accessibility_button",
                 onAction = onRequestAccessibility
@@ -476,7 +561,7 @@ private fun PermissionChecklistCard(
             PermissionRowItem(
                 icon = Icons.Filled.Layers,
                 title = "Hiển thị trên ứng dụng khác",
-                subtitle = "Bong bóng nổi & Điểm ngắm hiệu chuẩn",
+                subtitle = "Bong bóng nổi & Khung chụp ảnh nút trong game",
                 granted = perms.overlayEnabled,
                 buttonTag = "grant_overlay_button",
                 onAction = onRequestOverlay
@@ -485,7 +570,7 @@ private fun PermissionChecklistCard(
             PermissionRowItem(
                 icon = Icons.Filled.ScreenshotMonitor,
                 title = "Quay chụp màn hình (MediaProjection)",
-                subtitle = "Nhận diện sương mù, Hang/Làng và Captcha",
+                subtitle = "Bắt buộc để quét dữ liệu trực tiếp trong Rise of Kingdoms",
                 granted = perms.mediaProjectionGranted,
                 buttonTag = "grant_capture_button",
                 onAction = onRequestScreenCapture
@@ -692,7 +777,7 @@ private fun ScreenVisionCard(
                         tint = RadarEmerald
                     )
                     Text(
-                        text = "Nhận Diện Màn Hình",
+                        text = "Quét Dữ Liệu Trực Tiếp Game",
                         style = MaterialTheme.typography.titleMedium,
                         color = MaterialTheme.colorScheme.onSurface
                     )
@@ -710,7 +795,7 @@ private fun ScreenVisionCard(
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
                     Text(
-                        text = "Mật độ sương phát hiện",
+                        text = "Mật độ sương vùng bản đồ chính",
                         style = MaterialTheme.typography.bodySmall,
                         color = TextSecondary
                     )
@@ -736,12 +821,16 @@ private fun ScreenVisionCard(
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
                 Text(
-                    text = "Điểm Hang/Làng phát hiện: ${snap.caveOrVillageCandidates}",
+                    text = "Khớp nút: ${snap.matchedSummary}",
                     style = MaterialTheme.typography.bodySmall,
-                    color = CommanderGold
+                    color = CommanderGold,
+                    modifier = Modifier.weight(1f),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
                 )
+                Spacer(modifier = Modifier.width(8.dp))
                 Text(
-                    text = "Rủi ro Captcha: ${(snap.captchaRiskScore * 100).toInt()}%",
+                    text = "Captcha: ${(snap.captchaRiskScore * 100).toInt()}%",
                     style = MaterialTheme.typography.labelSmall,
                     color = if (snap.captchaRiskScore > 0.6f) AlertCrimson else TextSecondary
                 )
@@ -768,7 +857,7 @@ private fun ScreenVisionCard(
                     )
                     Spacer(modifier = Modifier.width(6.dp))
                     Text(
-                        text = "Quét thử",
+                        text = "Quét game",
                         style = MaterialTheme.typography.labelLarge,
                         color = RadarEmerald
                     )

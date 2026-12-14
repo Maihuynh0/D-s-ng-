@@ -17,8 +17,10 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Groups
+import androidx.compose.material.icons.filled.PhotoCamera
 import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.Speed
+import androidx.compose.material.icons.filled.Timer
 import androidx.compose.material.icons.filled.WarningAmber
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -37,6 +39,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
@@ -60,7 +63,8 @@ fun ConfigScreen(
     onSweepPatternChange: (SweepPattern) -> Unit,
     onCollectCavesChange: (Boolean) -> Unit,
     onCollectVillagesChange: (Boolean) -> Unit,
-    onDelayRangeChange: (Int, Int) -> Unit,
+    onStepTimingChange: (Int, Int, Int) -> Unit,
+    onTemplateMatchSettingsChange: (Float, Boolean) -> Unit,
     onJitterChange: (Int) -> Unit,
     onAutoBreakChange: (Boolean, Int, Int) -> Unit,
     onCaptchaSettingsChange: (Boolean, Boolean, Float) -> Unit,
@@ -77,6 +81,74 @@ fun ConfigScreen(
             contentPadding = PaddingValues(16.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
+            item {
+                ConfigSectionCard(
+                    icon = Icons.Filled.Timer,
+                    title = "Khoảng Cách Bấm Nút & Nhịp Độ Rõ Ràng"
+                ) {
+                    SliderSettingItem(
+                        title = "Khoảng cách giữa các lần bấm nút",
+                        valueLabel = "${config.stepIntervalMs} ms (${String.format("%.1f", config.stepIntervalMs / 1000f)}s)",
+                        value = config.stepIntervalMs.toFloat(),
+                        range = 800f..4000f,
+                        accentColor = RadarEmerald,
+                        onValueChange = {
+                            onStepTimingChange(it.toInt(), config.postTapSettleMs, config.cycleCooldownMs)
+                        }
+                    )
+
+                    SliderSettingItem(
+                        title = "Chờ game mở bảng / chuyển cảnh sau khi bấm",
+                        valueLabel = "${config.postTapSettleMs} ms (${String.format("%.1f", config.postTapSettleMs / 1000f)}s)",
+                        value = config.postTapSettleMs.toFloat(),
+                        range = 600f..3500f,
+                        accentColor = CommanderGold,
+                        onValueChange = {
+                            onStepTimingChange(config.stepIntervalMs, it.toInt(), config.cycleCooldownMs)
+                        }
+                    )
+
+                    SliderSettingItem(
+                        title = "Khoảng nghỉ giữa mỗi lượt gửi trinh sát",
+                        valueLabel = "${config.cycleCooldownMs} ms (${String.format("%.1f", config.cycleCooldownMs / 1000f)}s)",
+                        value = config.cycleCooldownMs.toFloat(),
+                        range = 1200f..6000f,
+                        accentColor = CommanderGold,
+                        onValueChange = {
+                            onStepTimingChange(config.stepIntervalMs, config.postTapSettleMs, it.toInt())
+                        }
+                    )
+                }
+            }
+
+            item {
+                ConfigSectionCard(
+                    icon = Icons.Filled.PhotoCamera,
+                    title = "Nhận Diện Ảnh Nút & Chống Bấm Loạn"
+                ) {
+                    ToggleSettingRow(
+                        title = "Bắt buộc thấy đúng ảnh nút mới bấm",
+                        subtitle = "Nếu không thấy mẫu nút trên màn hình game thì hủy lượt, tuyệt đối không bấm mù",
+                        checked = config.strictTemplateOnly,
+                        tag = "toggle_strict_template",
+                        onCheckedChange = { strict ->
+                            onTemplateMatchSettingsChange(config.matchThreshold, strict)
+                        }
+                    )
+
+                    SliderSettingItem(
+                        title = "Ngưỡng khớp ảnh nút tối thiểu",
+                        valueLabel = "${(config.matchThreshold * 100).toInt()}%",
+                        value = config.matchThreshold,
+                        range = 0.60f..0.92f,
+                        accentColor = RadarEmerald,
+                        onValueChange = { threshold ->
+                            onTemplateMatchSettingsChange(threshold, config.strictTemplateOnly)
+                        }
+                    )
+                }
+            }
+
             item {
                 ConfigSectionCard(
                     icon = Icons.Filled.Groups,
@@ -163,7 +235,7 @@ fun ConfigScreen(
 
                     ToggleSettingRow(
                         title = "Tự động mở Hang động (Caves)",
-                        subtitle = "Ưu tiên thu thập kho báu khi phát hiện trên bản đồ",
+                        subtitle = "Ưu tiên tìm mẫu Hang động đã chụp trên bản đồ game",
                         checked = config.collectCaves,
                         tag = "toggle_collect_caves",
                         onCheckedChange = onCollectCavesChange
@@ -171,7 +243,7 @@ fun ConfigScreen(
 
                     ToggleSettingRow(
                         title = "Tự động thăm Làng bộ lạc (Villages)",
-                        subtitle = "Nhận tài nguyên, tăng tốc và công nghệ từ làng",
+                        subtitle = "Ưu tiên tìm mẫu Làng bộ lạc đã chụp trên bản đồ game",
                         checked = config.collectVillages,
                         tag = "toggle_collect_villages",
                         onCheckedChange = onCollectVillagesChange
@@ -221,26 +293,10 @@ fun ConfigScreen(
                     title = "Anti-Ban Humanizer & Nghỉ An Toàn"
                 ) {
                     SliderSettingItem(
-                        title = "Độ trễ tối thiểu giữa thao tác",
-                        valueLabel = "${config.minDelayMs} ms",
-                        value = config.minDelayMs.toFloat(),
-                        range = 350f..2500f,
-                        onValueChange = { onDelayRangeChange(it.toInt(), config.maxDelayMs) }
-                    )
-
-                    SliderSettingItem(
-                        title = "Độ trễ tối đa giữa thao tác",
-                        valueLabel = "${config.maxDelayMs} ms",
-                        value = config.maxDelayMs.toFloat(),
-                        range = 700f..4500f,
-                        onValueChange = { onDelayRangeChange(config.minDelayMs, it.toInt()) }
-                    )
-
-                    SliderSettingItem(
-                        title = "Lệch điểm chạm ngẫu nhiên (Jitter)",
+                        title = "Lệch điểm chạm vi mô trong phạm vi nút",
                         valueLabel = "±${config.jitterRadiusPx} px",
                         value = config.jitterRadiusPx.toFloat(),
-                        range = 0f..32f,
+                        range = 0f..24f,
                         onValueChange = { onJitterChange(it.toInt()) }
                     )
 
@@ -402,7 +458,7 @@ private fun SliderSettingItem(
     valueLabel: String,
     value: Float,
     range: ClosedFloatingPointRange<Float>,
-    accentColor: androidx.compose.ui.graphics.Color = CommanderGold,
+    accentColor: Color = CommanderGold,
     onValueChange: (Float) -> Unit
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {

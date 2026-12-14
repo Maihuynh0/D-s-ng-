@@ -4,6 +4,7 @@ import android.Manifest
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.graphics.Bitmap
 import android.graphics.PointF
 import android.os.Build
 import android.provider.Settings
@@ -13,10 +14,11 @@ import android.view.WindowManager
 import androidx.core.content.ContextCompat
 import com.example.data.local.ExplorationRepository
 import com.example.data.local.PreferencesRepository
+import com.example.data.local.TemplateStorage
 import com.example.data.model.AutomationConfig
 import com.example.data.model.AutomationRuntimeState
+import com.example.data.model.ButtonTemplateKey
 import com.example.data.model.CalibrationProfile
-import com.example.data.model.CalibrationTargetKey
 import com.example.data.model.EnginePhase
 import com.example.data.model.ExplorationMode
 import com.example.data.model.LogSeverity
@@ -25,6 +27,7 @@ import com.example.data.model.PermissionStatus
 import com.example.data.model.ScoutSlotState
 import com.example.data.model.ScoutStatus
 import com.example.data.model.SweepPattern
+import com.example.data.model.TemplateMatchResult
 import com.example.service.FloatingOverlayService
 import com.example.service.RoKAccessibilityService
 import com.example.service.ScreenCaptureService
@@ -47,7 +50,8 @@ import kotlin.random.Random
 class AutomationCoordinator(
     private val appContext: Context,
     private val preferencesRepository: PreferencesRepository,
-    private val explorationRepository: ExplorationRepository
+    private val explorationRepository: ExplorationRepository,
+    private val templateStorage: TemplateStorage
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
 
@@ -161,14 +165,13 @@ class AutomationCoordinator(
         setOverlayVisible(false)
     }
 
-    fun toggleCalibrationOverlay(targetKey: CalibrationTargetKey? = null) {
-        val currentlyActive = _runtimeState.value.calibrationOverlayActive
-        val nextActive = if (targetKey != null) true else !currentlyActive
-        val nextKey = targetKey ?: _runtimeState.value.activeCalibrationKey
+    fun toggleCaptureOverlay(targetKey: ButtonTemplateKey? = null) {
+        val nextActive = if (targetKey != null) true else !_runtimeState.value.captureOverlayActive
+        val nextKey = targetKey ?: _runtimeState.value.activeTemplateKey
         _runtimeState.update {
             it.copy(
-                calibrationOverlayActive = nextActive,
-                activeCalibrationKey = nextKey
+                captureOverlayActive = nextActive,
+                activeTemplateKey = nextKey
             )
         }
         if (nextActive && !_runtimeState.value.overlayVisible) {
@@ -176,25 +179,73 @@ class AutomationCoordinator(
         }
     }
 
-    fun selectCalibrationKey(key: CalibrationTargetKey) {
-        _runtimeState.update { it.copy(activeCalibrationKey = key) }
+    fun selectTemplateKey(key: ButtonTemplateKey) {
+        _runtimeState.update { it.copy(activeTemplateKey = key) }
     }
 
-    fun saveCalibrationPoint(key: CalibrationTargetKey, xRatio: Float, yRatio: Float) {
-        scope.launch {
-            preferencesRepository.updateCalibrationPoint(
-                key,
-                NormalizedPoint(xRatio.coerceIn(0.02f, 0.98f), yRatio.coerceIn(0.02f, 0.98f))
-            )
-            val sid = _runtimeState.value.activeSessionId ?: 0L
-            explorationRepository.addLog(
-                sessionId = sid,
-                category = "Hiệu chuẩn",
-                message = "Đã lưu tọa độ ${key.titleVi}",
-                severity = LogSeverity.INFO,
-                detailMeta = String.format("X=%.3f, Y=%.3f", xRatio, yRatio)
-            )
+    fun cycleCaptureBoxSize() {
+        _runtimeState.update { state ->
+            state.copy(captureBoxSizeLevel = (state.captureBoxSizeLevel + 1) % 3)
         }
+    }
+
+    fun captureButtonFromGameScreen(
+        key: ButtonTemplateKey,
+        leftRatio: Float,
+        topRatio: Float,
+        rightRatio: Float,
+        bottomRatio: Float
+    ): Boolean {
+        val frame = ScreenCaptureService.captureLatestBitmap() ?: return false
+        return try {
+            val fw = frame.width
+            val fh = frame.height
+            val x0 = (leftRatio * fw).toInt().coerceIn(0, fw - 12)
+            val y0 = (topRatio * fh).toInt().coerceIn(0, fh - 12)
+            val x1 = (rightRatio * fw).toInt().coerceIn(x0 + 10, fw)
+            val y1 = (bottomRatio * fh).toInt().coerceIn(y0 + 10, fh)
+            val cropped = Bitmap.createBitmap(frame, x0, y0, x1 - x0, y1 - y0)
+            try {
+                val centerX = ((x0 + x1) / 2f) / fw.toFloat()
+                val centerY = ((y0 + y1) / 2f) / fh.toFloat()
+                val widthR = (x1 - x0).toFloat() / fw.toFloat()
+                val heightR = (y1 - y0).toFloat() / fh.toFloat()
+                templateStorage.saveTemplate(
+                    key = key,
+                    croppedBitmap = cropped,
+                    anchorXRatio = centerX,
+                    anchorYRatio = centerY,
+                    widthRatio = widthR,
+                    heightRatio = heightR,
+                    sourceFrameWidth = fw,
+                    sourceFrameHeight = fh
+                )
+                _runtimeState.update {
+                    it.copy(lastActionDescription = "Đã chụp mẫu ${key.titleVi} (${x1 - x0}×${y1 - y0}px)")
+                }
+                scope.launch {
+                    val sid = _runtimeState.value.activeSessionId ?: 0L
+                    explorationRepository.addLog(
+                        sessionId = sid,
+                        category = "Chụp mẫu nút",
+                        message = "Đã lưu ảnh nút ${key.titleVi} trực tiếp từ game",
+                        severity = LogSeverity.SUCCESS,
+                        detailMeta = "${x1 - x0}×${y1 - y0}px tại (${(centerX * 100).toInt()}%, ${(centerY * 100).toInt()}%)"
+                    )
+                }
+                true
+            } finally {
+                cropped.recycle()
+            }
+        } catch (_: Throwable) {
+            false
+        } finally {
+            frame.recycle()
+        }
+    }
+
+    fun deleteTemplate(key: ButtonTemplateKey) {
+        templateStorage.deleteTemplate(key)
     }
 
     fun startAutomation() {
@@ -204,7 +255,16 @@ class AutomationCoordinator(
             _runtimeState.update {
                 it.copy(
                     phase = EnginePhase.ERROR,
-                    lastActionDescription = "Thiếu quyền Trợ năng (AccessibilityService) để tự động chạm."
+                    lastActionDescription = "Thiếu quyền Trợ năng (AccessibilityService) để thao tác."
+                )
+            }
+            return
+        }
+        if (!perms.mediaProjectionGranted) {
+            _runtimeState.update {
+                it.copy(
+                    phase = EnginePhase.ERROR,
+                    lastActionDescription = "Cần bật quyền Quay chụp màn hình để quét dữ liệu trực tiếp trong game."
                 )
             }
             return
@@ -212,12 +272,25 @@ class AutomationCoordinator(
         if (_runtimeState.value.phase.isActive) return
 
         CaptchaAlertManager.stopAlertSound()
-
         automationJob?.cancel()
         scoutTickerJob?.cancel()
 
         automationJob = scope.launch {
             val config = preferencesRepository.configFlow.first()
+            if (config.strictTemplateOnly) {
+                val missing = templateStorage.missingRequiredTemplates()
+                if (missing.isNotEmpty()) {
+                    val names = missing.joinToString(", ") { it.titleVi }
+                    _runtimeState.update {
+                        it.copy(
+                            phase = EnginePhase.ERROR,
+                            lastActionDescription = "Chưa chụp đủ ảnh mẫu nút: $names"
+                        )
+                    }
+                    return@launch
+                }
+            }
+
             val sessionId = explorationRepository.startSession(
                 scoutCount = config.scoutCount,
                 modeLabel = config.explorationMode.labelVi
@@ -225,7 +298,7 @@ class AutomationCoordinator(
             explorationRepository.addLog(
                 sessionId = sessionId,
                 category = "Phiên mới",
-                message = "Bắt đầu tự động (${config.scoutCount} trinh sát • ${config.explorationMode.labelVi})",
+                message = "Bắt đầu quét game trực tiếp (${config.scoutCount} trinh sát • Giãn cách ${config.stepIntervalMs}ms)",
                 severity = LogSeverity.SUCCESS
             )
 
@@ -238,20 +311,24 @@ class AutomationCoordinator(
                     sessionCavesCollected = 0,
                     sessionVillagesVisited = 0,
                     sessionCaptchaCount = 0,
-                    lastActionDescription = "Khởi động chu trình dò sương..."
+                    lastActionDescription = "Đang quét màn hình game để tìm trinh sát rảnh..."
                 )
             }
 
             startScoutCountdownTicker()
 
-            val runStartMs = System.currentTimeMillis()
-            var lastBreakAtMs = runStartMs
+            var lastBreakAtMs = System.currentTimeMillis()
 
             while (isActive) {
                 val liveConfig = preferencesRepository.configFlow.first()
                 val liveProfile = preferencesRepository.calibrationFlow.first()
 
-                // Check scheduled Anti-ban break
+                if (!ScreenCaptureService.isProjectionActive()) {
+                    stopAutomation("Mất kết nối Quay chụp màn hình — đã dừng để tránh bấm nhầm")
+                    break
+                }
+
+                // Scheduled Anti-ban break
                 if (liveConfig.autoBreakEnabled) {
                     val elapsedMinutes = (System.currentTimeMillis() - lastBreakAtMs) / 60_000L
                     if (elapsedMinutes >= liveConfig.runDurationMinutes) {
@@ -264,7 +341,7 @@ class AutomationCoordinator(
                         explorationRepository.addLog(
                             sessionId = sessionId,
                             category = "Anti-ban",
-                            message = "Tạm nghỉ an toàn ${liveConfig.breakDurationMinutes} phút theo lịch trình",
+                            message = "Tạm nghỉ ${liveConfig.breakDurationMinutes} phút theo lịch trình",
                             severity = LogSeverity.INFO
                         )
                         delay(liveConfig.breakDurationMinutes * 60_000L)
@@ -272,27 +349,11 @@ class AutomationCoordinator(
                     }
                 }
 
-                // Step 1: Analyze screen via MediaProjection if available
-                val capturedBitmap = ScreenCaptureService.captureLatestBitmap()
-                val analysis = if (capturedBitmap != null) {
-                    try {
-                        FrameAnalyzer.analyze(capturedBitmap, liveProfile, liveConfig.captchaSensitivity)
-                    } finally {
-                        capturedBitmap.recycle()
-                    }
-                } else {
-                    null
+                // Step 0: Check Captcha on live screen
+                if (checkLiveCaptcha(sessionId, liveConfig, liveProfile)) {
+                    break
                 }
 
-                if (analysis != null) {
-                    _runtimeState.update { it.copy(screenSnapshot = analysis.snapshot) }
-                    if (analysis.isCaptchaSuspected) {
-                        handleCaptchaDetected(sessionId, liveConfig)
-                        break
-                    }
-                }
-
-                // Step 2: Check idle scouts
                 val idleScout = _runtimeState.value.scouts.firstOrNull {
                     it.slotNumber <= liveConfig.scoutCount && it.status == ScoutStatus.IDLE
                 }
@@ -301,45 +362,56 @@ class AutomationCoordinator(
                     _runtimeState.update {
                         it.copy(
                             phase = EnginePhase.COOLDOWN_HUMANIZE,
-                            lastActionDescription = "Cả ${liveConfig.scoutCount} trinh sát đang thực hiện nhiệm vụ, chờ hồi..."
+                            lastActionDescription = "Cả ${liveConfig.scoutCount} trinh sát đang bận, chờ hồi..."
                         )
                     }
-                    val waitMs = Humanizer.nextDelayMs(liveConfig.minDelayMs, liveConfig.maxDelayMs)
-                    _runtimeState.update { it.copy(nextActionDelayMs = waitMs) }
-                    delay(waitMs.toLong())
+                    delay(liveConfig.cycleCooldownMs.toLong())
                     continue
                 }
 
-                // Step 3: Execute Cave / Village collection or Fog exploration
-                val shouldCollectMarker = liveConfig.explorationMode != ExplorationMode.FOG_ONLY &&
-                    (liveConfig.collectCaves || liveConfig.collectVillages) &&
-                    (analysis?.bestCaveOrVillagePoint != null || liveConfig.explorationMode == ExplorationMode.CAVES_AND_VILLAGES)
-
-                if (shouldCollectMarker) {
-                    executeCaveOrVillageCycle(
-                        sessionId = sessionId,
-                        scoutSlot = idleScout.slotNumber,
-                        config = liveConfig,
-                        profile = liveProfile,
-                        detectedPoint = analysis?.bestCaveOrVillagePoint
-                    )
-                } else {
-                    executeFogCycle(
-                        sessionId = sessionId,
-                        scoutSlot = idleScout.slotNumber,
-                        config = liveConfig,
-                        profile = liveProfile,
-                        detectedFogPoint = analysis?.bestFogPoint
+                // Step 1: Verify SCOUT_ICON actually appears on screen BEFORE tapping
+                _runtimeState.update {
+                    it.copy(
+                        phase = EnginePhase.CHECKING_SCOUTS,
+                        lastActionDescription = "Tìm nút Trinh sát rảnh trên màn hình game..."
                     )
                 }
 
-                // Step 4: Humanizer cooldown between dispatches
-                val cooldown = Humanizer.nextDelayMs(liveConfig.minDelayMs, liveConfig.maxDelayMs)
+                val scoutMatch = waitAndMatchButton(
+                    key = ButtonTemplateKey.SCOUT_ICON,
+                    config = liveConfig,
+                    profile = liveProfile,
+                    sessionId = sessionId,
+                    timeoutMs = 2000L
+                )
+
+                if (scoutMatch == null) {
+                    _runtimeState.update {
+                        it.copy(
+                            phase = EnginePhase.COOLDOWN_HUMANIZE,
+                            lastActionDescription = "Không thấy nút Trinh sát rảnh — chờ ${liveConfig.cycleCooldownMs}ms rồi quét lại"
+                        )
+                    }
+                    delay(liveConfig.cycleCooldownMs.toLong())
+                    continue
+                }
+
+                // Execute verified multi-step sequence with clear spacing
+                executeVerifiedCycle(
+                    sessionId = sessionId,
+                    scoutSlot = idleScout.slotNumber,
+                    scoutMatch = scoutMatch,
+                    config = liveConfig,
+                    profile = liveProfile
+                )
+
+                // Clear cooldown between cycles
+                val cooldown = liveConfig.cycleCooldownMs + Random.nextInt(150, 550)
                 _runtimeState.update {
                     it.copy(
                         phase = EnginePhase.COOLDOWN_HUMANIZE,
                         nextActionDelayMs = cooldown,
-                        lastActionDescription = "Nghỉ nhịp tự nhiên ${cooldown}ms trước lượt kế tiếp"
+                        lastActionDescription = "Nghỉ rõ nhịp ${cooldown}ms trước lượt quét tiếp theo"
                     )
                 }
                 delay(cooldown.toLong())
@@ -347,161 +419,305 @@ class AutomationCoordinator(
         }
     }
 
-    private suspend fun executeFogCycle(
+    private suspend fun executeVerifiedCycle(
         sessionId: Long,
         scoutSlot: Int,
+        scoutMatch: TemplateMatchResult,
         config: AutomationConfig,
-        profile: CalibrationProfile,
-        detectedFogPoint: PointF?
+        profile: CalibrationProfile
     ) {
         val (screenW, screenH) = getScreenDimensions()
 
+        // Tap verified Scout icon
+        _runtimeState.update {
+            it.copy(lastActionDescription = "Trinh sát #$scoutSlot: Bấm nút Trinh sát (${(scoutMatch.confidence * 100).toInt()}%)")
+        }
+        tapNormalizedPoint(scoutMatch.centerXRatio, scoutMatch.centerYRatio, config.jitterRadiusPx, screenW, screenH)
+        delay(config.postTapSettleMs.toLong())
+
+        if (checkLiveCaptcha(sessionId, config, profile)) return
+
+        // Step 2: Wait & Verify EXPLORE_BTN appears
+        _runtimeState.update {
+            it.copy(
+                phase = EnginePhase.WAITING_FOR_BUTTON,
+                lastActionDescription = "Trinh sát #$scoutSlot: Chờ nút Dò Sương xuất hiện..."
+            )
+        }
+        val exploreMatch = waitAndMatchButton(
+            key = ButtonTemplateKey.EXPLORE_BTN,
+            config = config,
+            profile = profile,
+            sessionId = sessionId,
+            timeoutMs = 4200L
+        )
+        if (exploreMatch == null) {
+            explorationRepository.addLog(
+                sessionId = sessionId,
+                category = "Hủy lượt an toàn",
+                message = "Không thấy Nút Dò Sương — hủy lượt để tránh bấm nhầm",
+                severity = LogSeverity.WARNING
+            )
+            _runtimeState.update {
+                it.copy(lastActionDescription = "Không thấy Nút Dò Sương — đã hủy lượt an toàn")
+            }
+            return
+        }
+
+        tapNormalizedPoint(exploreMatch.centerXRatio, exploreMatch.centerYRatio, config.jitterRadiusPx, screenW, screenH)
+        // Extra settle time so Kingdom map finishes zooming/panning to target
+        delay((config.postTapSettleMs + 450L))
+
+        if (checkLiveCaptcha(sessionId, config, profile)) return
+
+        // Step 3: Scan live game map directly (Cave / Village / Fog)
         _runtimeState.update {
             it.copy(
                 phase = EnginePhase.SCANNING_FOG,
-                lastActionDescription = "Trinh sát #$scoutSlot: Mở trại và chọn vùng sương"
+                lastActionDescription = "Quét dữ liệu trực tiếp trên bản đồ game..."
             )
         }
 
-        // Tap Scout Camp / Idle icon
-        performHumanizedTap(
-            x = profile.scoutCamp.toPixelX(screenW),
-            y = profile.scoutCamp.toPixelY(screenH),
-            jitterPx = config.jitterRadiusPx,
-            screenW = screenW,
-            screenH = screenH
+        val liveFrame = ScreenCaptureService.captureLatestBitmap()
+        if (liveFrame == null) {
+            _runtimeState.update { it.copy(lastActionDescription = "Không lấy được khung hình bản đồ game") }
+            return
+        }
+
+        val analysis = try {
+            FrameAnalyzer.analyzeFullFrame(
+                bitmap = liveFrame,
+                profile = profile,
+                templateStorage = templateStorage,
+                matchThreshold = config.matchThreshold,
+                captchaSensitivity = config.captchaSensitivity
+            )
+        } finally {
+            liveFrame.recycle()
+        }
+
+        _runtimeState.update {
+            it.copy(
+                screenSnapshot = analysis.snapshot,
+                lastMatchResults = analysis.allMatches
+            )
+        }
+
+        if (analysis.isCaptchaSuspected) {
+            handleCaptchaDetected(sessionId, config)
+            return
+        }
+
+        // Decide target: Cave / Village first if enabled & matched, else Fog cell
+        var selectedKind = "Sương mù"
+        var targetNorm: PointF? = null
+
+        if (config.explorationMode != ExplorationMode.FOG_ONLY) {
+            val cave = analysis.caveMatch
+            val village = analysis.villageMatch
+            if (config.collectCaves && cave != null && cave.found) {
+                selectedKind = "Hang động"
+                targetNorm = PointF(cave.centerXRatio, cave.centerYRatio)
+            } else if (config.collectVillages && village != null && village.found) {
+                selectedKind = "Làng bộ lạc"
+                targetNorm = PointF(village.centerXRatio, village.centerYRatio)
+            }
+        }
+
+        if (targetNorm == null && config.explorationMode != ExplorationMode.CAVES_AND_VILLAGES) {
+            targetNorm = analysis.bestFogPointNormalized ?: computeSafeMapSweepNormalized(config.sweepPattern)
+            selectedKind = "Sương mù"
+        }
+
+        if (targetNorm == null) {
+            explorationRepository.addLog(
+                sessionId = sessionId,
+                category = "Quét bản đồ",
+                message = "Không thấy Hang/Làng khớp mẫu trên khung hình hiện tại",
+                severity = LogSeverity.INFO
+            )
+            return
+        }
+
+        tapNormalizedPoint(targetNorm.x, targetNorm.y, config.jitterRadiusPx, screenW, screenH)
+        delay(config.stepIntervalMs.toLong())
+
+        if (checkLiveCaptcha(sessionId, config, profile)) return
+
+        // Step 4: Wait & Verify SEND_BTN appears
+        _runtimeState.update {
+            it.copy(
+                phase = EnginePhase.WAITING_FOR_BUTTON,
+                lastActionDescription = "Chờ nút Gửi Trinh Sát xuất hiện..."
+            )
+        }
+        val sendMatch = waitAndMatchButton(
+            key = ButtonTemplateKey.SEND_BTN,
+            config = config,
+            profile = profile,
+            sessionId = sessionId,
+            timeoutMs = 4200L
         )
-        delay(Humanizer.nextDelayMs(config.minDelayMs, config.maxDelayMs).toLong())
+        if (sendMatch == null) {
+            explorationRepository.addLog(
+                sessionId = sessionId,
+                category = "Hủy lượt an toàn",
+                message = "Không thấy Nút Gửi Trinh Sát sau khi chạm $selectedKind — bỏ qua",
+                severity = LogSeverity.WARNING
+            )
+            _runtimeState.update {
+                it.copy(lastActionDescription = "Không thấy Nút Gửi — bỏ qua để tránh bấm loạn")
+            }
+            return
+        }
 
-        // Tap Explore button
-        performHumanizedTap(
-            x = profile.exploreButton.toPixelX(screenW),
-            y = profile.exploreButton.toPixelY(screenH),
-            jitterPx = config.jitterRadiusPx,
-            screenW = screenW,
-            screenH = screenH
-        )
-        delay(Humanizer.nextDelayMs(config.minDelayMs, config.maxDelayMs).toLong())
+        tapNormalizedPoint(sendMatch.centerXRatio, sendMatch.centerYRatio, config.jitterRadiusPx, screenW, screenH)
+        delay(config.stepIntervalMs.toLong())
 
-        // Determine fog target point (either detected from screen or calculated by sweep pattern)
-        val targetPt = detectedFogPoint ?: computeSweepTarget(config.sweepPattern, profile, screenW, screenH)
+        if (checkLiveCaptcha(sessionId, config, profile)) return
 
+        // Step 5: Wait & Verify MARCH_BTN appears
         _runtimeState.update {
             it.copy(
                 phase = EnginePhase.DISPATCHING_SCOUT,
-                lastActionDescription = "Trinh sát #$scoutSlot: Gửi tới vùng sương (${targetPt.x.toInt()}, ${targetPt.y.toInt()})"
+                lastActionDescription = "Chờ nút Hành Quân xác nhận..."
             )
         }
-
-        // Tap fog target on map
-        performHumanizedTap(
-            x = targetPt.x,
-            y = targetPt.y,
-            jitterPx = config.jitterRadiusPx,
-            screenW = screenW,
-            screenH = screenH
+        val marchMatch = waitAndMatchButton(
+            key = ButtonTemplateKey.MARCH_BTN,
+            config = config,
+            profile = profile,
+            sessionId = sessionId,
+            timeoutMs = 4200L
         )
-        delay(Humanizer.nextDelayMs(600, 1100).toLong())
+        if (marchMatch == null) {
+            explorationRepository.addLog(
+                sessionId = sessionId,
+                category = "Hủy lượt an toàn",
+                message = "Không thấy Nút Hành Quân — bỏ qua",
+                severity = LogSeverity.WARNING
+            )
+            return
+        }
 
-        // Tap Send Scout & March Confirm
-        performHumanizedTap(
-            x = profile.sendScout.toPixelX(screenW),
-            y = profile.sendScout.toPixelY(screenH),
-            jitterPx = config.jitterRadiusPx,
-            screenW = screenW,
-            screenH = screenH
-        )
-        delay(Humanizer.nextDelayMs(550, 950).toLong())
+        tapNormalizedPoint(marchMatch.centerXRatio, marchMatch.centerYRatio, config.jitterRadiusPx, screenW, screenH)
 
-        performHumanizedTap(
-            x = profile.marchConfirm.toPixelX(screenW),
-            y = profile.marchConfirm.toPixelY(screenH),
-            jitterPx = config.jitterRadiusPx,
-            screenW = screenW,
-            screenH = screenH
-        )
+        val travelSeconds = Random.nextInt(14, 28)
+        val coordMeta = "(${(targetNorm.x * 100).toInt()}%, ${(targetNorm.y * 100).toInt()}%)"
 
-        val sectorLabel = "Khu (${(targetPt.x / screenW * 1200).toInt()}, ${(targetPt.y / screenH * 1200).toInt()})"
-        val travelSeconds = Random.nextInt(12, 26)
-        updateScoutSlot(scoutSlot, ScoutStatus.EXPLORING, travelSeconds, sectorLabel)
-
-        val newFogs = _runtimeState.value.sessionFogsExplored + 1
-        _runtimeState.update { it.copy(sessionFogsExplored = newFogs) }
+        when (selectedKind) {
+            "Hang động" -> {
+                updateScoutSlot(scoutSlot, ScoutStatus.COLLECTING, travelSeconds, "Hang động $coordMeta")
+                _runtimeState.update { it.copy(sessionCavesCollected = it.sessionCavesCollected + 1) }
+            }
+            "Làng bộ lạc" -> {
+                updateScoutSlot(scoutSlot, ScoutStatus.COLLECTING, travelSeconds, "Làng $coordMeta")
+                _runtimeState.update { it.copy(sessionVillagesVisited = it.sessionVillagesVisited + 1) }
+            }
+            else -> {
+                updateScoutSlot(scoutSlot, ScoutStatus.EXPLORING, travelSeconds, "Sương $coordMeta")
+                _runtimeState.update { it.copy(sessionFogsExplored = it.sessionFogsExplored + 1) }
+            }
+        }
 
         syncSessionRecord(sessionId, "Đang chạy")
         explorationRepository.addLog(
             sessionId = sessionId,
-            category = "Dò sương",
-            message = "Trinh sát #$scoutSlot đã xuất phát dò $sectorLabel",
+            category = selectedKind,
+            message = "Trinh sát #$scoutSlot xuất phát: $selectedKind $coordMeta",
             severity = LogSeverity.SUCCESS,
-            detailMeta = "Thời gian dự kiến ${travelSeconds}s"
+            detailMeta = "Khớp nút ${(marchMatch.confidence * 100).toInt()}% • Nghỉ ${travelSeconds}s"
         )
     }
 
-    private suspend fun executeCaveOrVillageCycle(
-        sessionId: Long,
-        scoutSlot: Int,
+    private suspend fun waitAndMatchButton(
+        key: ButtonTemplateKey,
         config: AutomationConfig,
         profile: CalibrationProfile,
-        detectedPoint: PointF?
-    ) {
-        val (screenW, screenH) = getScreenDimensions()
-        val targetX = detectedPoint?.x ?: profile.caveVillageScan.toPixelX(screenW)
-        val targetY = detectedPoint?.y ?: profile.caveVillageScan.toPixelY(screenH)
+        sessionId: Long,
+        timeoutMs: Long
+    ): TemplateMatchResult? {
+        val info = templateStorage.templatesFlow.value[key]
+        val isCaptured = info?.isCaptured == true
 
+        if (!isCaptured) {
+            if (config.strictTemplateOnly) {
+                return null
+            }
+            val fallback = fallbackNormalizedPoint(key, profile)
+            return TemplateMatchResult(key, true, 0.5f, fallback.xRatio, fallback.yRatio, 0L)
+        }
+
+        val deadline = System.currentTimeMillis() + timeoutMs
+        var bestSeen: TemplateMatchResult? = null
+
+        while (System.currentTimeMillis() <= deadline) {
+            val bitmap = ScreenCaptureService.captureLatestBitmap()
+            if (bitmap != null) {
+                val res = try {
+                    FrameAnalyzer.matchSingleButton(bitmap, key, templateStorage, config.matchThreshold)
+                } finally {
+                    bitmap.recycle()
+                }
+                _runtimeState.update { state ->
+                    state.copy(lastMatchResults = state.lastMatchResults + (key to res))
+                }
+                if (bestSeen == null || res.confidence > bestSeen.confidence) {
+                    bestSeen = res
+                }
+                if (res.found) {
+                    return res
+                }
+            }
+            delay(520L)
+        }
+
+        if (!config.strictTemplateOnly) {
+            val fallback = fallbackNormalizedPoint(key, profile)
+            return TemplateMatchResult(key, true, bestSeen?.confidence ?: 0f, fallback.xRatio, fallback.yRatio, 0L)
+        }
+        return null
+    }
+
+    private fun fallbackNormalizedPoint(key: ButtonTemplateKey, profile: CalibrationProfile): NormalizedPoint {
+        return when (key) {
+            ButtonTemplateKey.SCOUT_ICON -> profile.scoutCamp
+            ButtonTemplateKey.EXPLORE_BTN -> profile.exploreButton
+            ButtonTemplateKey.SEND_BTN -> profile.sendScout
+            ButtonTemplateKey.MARCH_BTN -> profile.marchConfirm
+            ButtonTemplateKey.CAVE_ICON, ButtonTemplateKey.VILLAGE_ICON -> profile.caveVillageScan
+            ButtonTemplateKey.CAPTCHA_REF -> profile.captchaZone
+        }
+    }
+
+    private suspend fun checkLiveCaptcha(
+        sessionId: Long,
+        config: AutomationConfig,
+        profile: CalibrationProfile
+    ): Boolean {
+        val frame = ScreenCaptureService.captureLatestBitmap() ?: return false
+        val analysis = try {
+            FrameAnalyzer.analyzeFullFrame(
+                bitmap = frame,
+                profile = profile,
+                templateStorage = templateStorage,
+                matchThreshold = config.matchThreshold,
+                captchaSensitivity = config.captchaSensitivity
+            )
+        } finally {
+            frame.recycle()
+        }
         _runtimeState.update {
             it.copy(
-                phase = EnginePhase.COLLECTING_CAVE_VILLAGE,
-                lastActionDescription = "Trinh sát #$scoutSlot: Thu thập Hang động / Làng bộ lạc"
+                screenSnapshot = analysis.snapshot,
+                lastMatchResults = analysis.allMatches
             )
         }
-
-        performHumanizedTap(targetX, targetY, config.jitterRadiusPx, screenW, screenH)
-        delay(Humanizer.nextDelayMs(650, 1150).toLong())
-
-        performHumanizedTap(
-            profile.sendScout.toPixelX(screenW),
-            profile.sendScout.toPixelY(screenH),
-            config.jitterRadiusPx,
-            screenW,
-            screenH
-        )
-        delay(Humanizer.nextDelayMs(550, 950).toLong())
-
-        performHumanizedTap(
-            profile.marchConfirm.toPixelX(screenW),
-            profile.marchConfirm.toPixelY(screenH),
-            config.jitterRadiusPx,
-            screenW,
-            screenH
-        )
-
-        val isCave = if (config.collectCaves && config.collectVillages) {
-            Random.nextBoolean()
-        } else {
-            config.collectCaves
+        if (analysis.isCaptchaSuspected) {
+            handleCaptchaDetected(sessionId, config)
+            return true
         }
-
-        val caves = _runtimeState.value.sessionCavesCollected + if (isCave) 1 else 0
-        val villages = _runtimeState.value.sessionVillagesVisited + if (!isCave) 1 else 0
-        _runtimeState.update {
-            it.copy(
-                sessionCavesCollected = caves,
-                sessionVillagesVisited = villages
-            )
-        }
-
-        val travelSeconds = Random.nextInt(10, 20)
-        val kindLabel = if (isCave) "Hang động" else "Làng bộ lạc"
-        updateScoutSlot(scoutSlot, ScoutStatus.COLLECTING, travelSeconds, kindLabel)
-
-        syncSessionRecord(sessionId, "Đang chạy")
-        explorationRepository.addLog(
-            sessionId = sessionId,
-            category = kindLabel,
-            message = "Trinh sát #$scoutSlot đang tiến tới thu thập $kindLabel",
-            severity = LogSeverity.SUCCESS
-        )
+        return false
     }
 
     private suspend fun handleCaptchaDetected(sessionId: Long, config: AutomationConfig) {
@@ -532,7 +748,7 @@ class AutomationCoordinator(
             val config = preferencesRepository.configFlow.first()
             val profile = preferencesRepository.calibrationFlow.first()
             val sid = _runtimeState.value.activeSessionId
-                ?: explorationRepository.startSession(config.scoutCount, "Kiểm thử hệ thống")
+                ?: explorationRepository.startSession(config.scoutCount, "Quét trực tiếp game")
 
             if (simulateCaptcha) {
                 handleCaptchaDetected(sid, config)
@@ -540,25 +756,32 @@ class AutomationCoordinator(
                 val bitmap = ScreenCaptureService.captureLatestBitmap()
                 if (bitmap != null) {
                     val result = try {
-                        FrameAnalyzer.analyze(bitmap, profile, config.captchaSensitivity)
+                        FrameAnalyzer.analyzeFullFrame(
+                            bitmap = bitmap,
+                            profile = profile,
+                            templateStorage = templateStorage,
+                            matchThreshold = config.matchThreshold,
+                            captchaSensitivity = config.captchaSensitivity
+                        )
                     } finally {
                         bitmap.recycle()
                     }
                     _runtimeState.update {
                         it.copy(
                             screenSnapshot = result.snapshot,
-                            lastActionDescription = "Quét thử xong: Sương ${result.snapshot.fogRatioPercent}%, Hang/Làng ${result.snapshot.caveOrVillageCandidates}"
+                            lastMatchResults = result.allMatches,
+                            lastActionDescription = "Quét game: Sương ${result.snapshot.fogRatioPercent}% • Khớp: ${result.snapshot.matchedSummary}"
                         )
                     }
                     explorationRepository.addLog(
                         sessionId = sid,
-                        category = "Quét thử",
-                        message = "Phân tích khung hình thành công: Sương ${result.snapshot.fogRatioPercent}%, Điểm nghi vấn ${result.snapshot.caveOrVillageCandidates}",
+                        category = "Quét trực tiếp",
+                        message = "Sương ${result.snapshot.fogRatioPercent}% • Khớp nút: ${result.snapshot.matchedSummary}",
                         severity = LogSeverity.INFO
                     )
                 } else {
                     _runtimeState.update {
-                        it.copy(lastActionDescription = "Chưa bật quyền Quay chụp màn hình (MediaProjection) để quét khung hình thật.")
+                        it.copy(lastActionDescription = "Chưa bật Quay chụp màn hình để lấy khung hình thật từ game.")
                     }
                 }
             }
@@ -608,7 +831,7 @@ class AutomationCoordinator(
                         if (slot.remainingSeconds > 1) {
                             slot.copy(remainingSeconds = slot.remainingSeconds - 1)
                         } else if (slot.remainingSeconds == 1) {
-                            slot.copy(status = ScoutStatus.IDLE, remainingSeconds = 0, currentSector = "Sẵn sàng")
+                            slot.copy(status = ScoutStatus.IDLE, remainingSeconds = 0, currentSector = "Rảnh")
                         } else {
                             slot
                         }
@@ -665,51 +888,46 @@ class AutomationCoordinator(
         }
     }
 
-    private fun computeSweepTarget(
-        pattern: SweepPattern,
-        profile: CalibrationProfile,
-        screenW: Int,
-        screenH: Int
-    ): PointF {
+    private fun computeSafeMapSweepNormalized(pattern: SweepPattern): PointF {
         spiralStepIndex = (spiralStepIndex + 1) % 12
-        val baseX = profile.fogTarget.toPixelX(screenW)
-        val baseY = profile.fogTarget.toPixelY(screenH)
         return when (pattern) {
             SweepPattern.SPIRAL_OUTWARD -> {
                 val angle = spiralStepIndex * (Math.PI / 3.0)
-                val radius = (screenH * 0.10f) + (spiralStepIndex * 8f)
+                val radius = 0.10f + (spiralStepIndex * 0.015f)
                 PointF(
-                    (baseX + cos(angle).toFloat() * radius).coerceIn(screenW * 0.16f, screenW * 0.84f),
-                    (baseY + sin(angle).toFloat() * radius).coerceIn(screenH * 0.18f, screenH * 0.80f)
+                    (0.50f + cos(angle).toFloat() * radius).coerceIn(0.18f, 0.82f),
+                    (0.46f + sin(angle).toFloat() * radius).coerceIn(0.20f, 0.72f)
                 )
             }
             SweepPattern.GRID_SCAN -> {
                 val col = spiralStepIndex % 4
                 val row = spiralStepIndex / 4
                 PointF(
-                    screenW * (0.24f + col * 0.17f),
-                    screenH * (0.25f + row * 0.22f)
+                    0.24f + col * 0.17f,
+                    0.24f + row * 0.20f
                 )
             }
             SweepPattern.EDGE_FIRST -> {
                 val edgeOffsets = listOf(
-                    0.22f to 0.22f, 0.78f to 0.22f, 0.78f to 0.74f, 0.22f to 0.74f,
-                    0.50f to 0.20f, 0.82f to 0.48f, 0.50f to 0.76f, 0.18f to 0.48f
+                    0.22f to 0.24f, 0.78f to 0.24f, 0.78f to 0.70f, 0.22f to 0.70f,
+                    0.50f to 0.22f, 0.80f to 0.46f, 0.50f to 0.72f, 0.20f to 0.46f
                 )
                 val pair = edgeOffsets[spiralStepIndex % edgeOffsets.size]
-                PointF(screenW * pair.first, screenH * pair.second)
+                PointF(pair.first, pair.second)
             }
         }
     }
 
-    private fun performHumanizedTap(
-        x: Float,
-        y: Float,
+    private fun tapNormalizedPoint(
+        xRatio: Float,
+        yRatio: Float,
         jitterPx: Int,
         screenW: Int,
         screenH: Int
     ) {
-        val target = Humanizer.jitteredPoint(x, y, jitterPx, screenW, screenH)
+        val rawX = (xRatio.coerceIn(0.02f, 0.98f)) * screenW
+        val rawY = (yRatio.coerceIn(0.02f, 0.98f)) * screenH
+        val target = Humanizer.jitteredPoint(rawX, rawY, jitterPx, screenW, screenH)
         RoKAccessibilityService.instance?.dispatchTap(
             x = target.x,
             y = target.y,
