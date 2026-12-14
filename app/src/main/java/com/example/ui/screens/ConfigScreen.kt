@@ -17,7 +17,6 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Groups
-import androidx.compose.material.icons.filled.PhotoCamera
 import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.Speed
 import androidx.compose.material.icons.filled.Timer
@@ -64,7 +63,6 @@ fun ConfigScreen(
     onCollectCavesChange: (Boolean) -> Unit,
     onCollectVillagesChange: (Boolean) -> Unit,
     onStepTimingChange: (Int, Int, Int) -> Unit,
-    onTemplateMatchSettingsChange: (Float, Boolean) -> Unit,
     onJitterChange: (Int) -> Unit,
     onAutoBreakChange: (Boolean, Int, Int) -> Unit,
     onCaptchaSettingsChange: (Boolean, Boolean, Float) -> Unit,
@@ -87,7 +85,7 @@ fun ConfigScreen(
                     title = "Khoảng Cách Bấm Nút & Nhịp Độ Rõ Ràng"
                 ) {
                     SliderSettingItem(
-                        title = "Khoảng cách giữa các lần bấm nút",
+                        title = "Khoảng cách giữa các bước bấm",
                         valueLabel = "${config.stepIntervalMs} ms (${String.format("%.1f", config.stepIntervalMs / 1000f)}s)",
                         value = config.stepIntervalMs.toFloat(),
                         range = 800f..4000f,
@@ -98,7 +96,7 @@ fun ConfigScreen(
                     )
 
                     SliderSettingItem(
-                        title = "Chờ game mở bảng / chuyển cảnh sau khi bấm",
+                        title = "Chờ game mở bảng / chuyển cảnh",
                         valueLabel = "${config.postTapSettleMs} ms (${String.format("%.1f", config.postTapSettleMs / 1000f)}s)",
                         value = config.postTapSettleMs.toFloat(),
                         range = 600f..3500f,
@@ -109,41 +107,13 @@ fun ConfigScreen(
                     )
 
                     SliderSettingItem(
-                        title = "Khoảng nghỉ giữa mỗi lượt gửi trinh sát",
+                        title = "Khoảng nghỉ giữa các trinh sát",
                         valueLabel = "${config.cycleCooldownMs} ms (${String.format("%.1f", config.cycleCooldownMs / 1000f)}s)",
                         value = config.cycleCooldownMs.toFloat(),
                         range = 1200f..6000f,
                         accentColor = CommanderGold,
                         onValueChange = {
                             onStepTimingChange(config.stepIntervalMs, config.postTapSettleMs, it.toInt())
-                        }
-                    )
-                }
-            }
-
-            item {
-                ConfigSectionCard(
-                    icon = Icons.Filled.PhotoCamera,
-                    title = "Nhận Diện Ảnh Nút & Chống Bấm Loạn"
-                ) {
-                    ToggleSettingRow(
-                        title = "Bắt buộc thấy đúng ảnh nút mới bấm",
-                        subtitle = "Nếu không thấy mẫu nút trên màn hình game thì hủy lượt, tuyệt đối không bấm mù",
-                        checked = config.strictTemplateOnly,
-                        tag = "toggle_strict_template",
-                        onCheckedChange = { strict ->
-                            onTemplateMatchSettingsChange(config.matchThreshold, strict)
-                        }
-                    )
-
-                    SliderSettingItem(
-                        title = "Ngưỡng khớp ảnh nút tối thiểu",
-                        valueLabel = "${(config.matchThreshold * 100).toInt()}%",
-                        value = config.matchThreshold,
-                        range = 0.60f..0.92f,
-                        accentColor = RadarEmerald,
-                        onValueChange = { threshold ->
-                            onTemplateMatchSettingsChange(threshold, config.strictTemplateOnly)
                         }
                     )
                 }
@@ -235,7 +205,7 @@ fun ConfigScreen(
 
                     ToggleSettingRow(
                         title = "Tự động mở Hang động (Caves)",
-                        subtitle = "Ưu tiên tìm mẫu Hang động đã chụp trên bản đồ game",
+                        subtitle = "Tự quét và ưu tiên Hang động phát hiện trực tiếp trên bản đồ",
                         checked = config.collectCaves,
                         tag = "toggle_collect_caves",
                         onCheckedChange = onCollectCavesChange
@@ -243,7 +213,7 @@ fun ConfigScreen(
 
                     ToggleSettingRow(
                         title = "Tự động thăm Làng bộ lạc (Villages)",
-                        subtitle = "Ưu tiên tìm mẫu Làng bộ lạc đã chụp trên bản đồ game",
+                        subtitle = "Tự quét và ưu tiên Làng bộ lạc phát hiện trực tiếp trên bản đồ",
                         checked = config.collectVillages,
                         tag = "toggle_collect_villages",
                         onCheckedChange = onCollectVillagesChange

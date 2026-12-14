@@ -7,7 +7,6 @@ import android.os.Build
 import com.example.data.local.AppDatabase
 import com.example.data.local.ExplorationRepository
 import com.example.data.local.PreferencesRepository
-import com.example.data.local.TemplateStorage
 import com.example.engine.AutomationCoordinator
 import com.example.engine.CaptchaAlertManager
 
@@ -17,9 +16,6 @@ class RoKScoutApplication : Application() {
         private set
 
     lateinit var explorationRepository: ExplorationRepository
-        private set
-
-    lateinit var templateStorage: TemplateStorage
         private set
 
     lateinit var coordinator: AutomationCoordinator
@@ -33,12 +29,10 @@ class RoKScoutApplication : Application() {
         val db = AppDatabase.getInstance(this)
         preferencesRepository = PreferencesRepository(this)
         explorationRepository = ExplorationRepository(db.explorationDao())
-        templateStorage = TemplateStorage(this)
         coordinator = AutomationCoordinator(
             appContext = this,
             preferencesRepository = preferencesRepository,
-            explorationRepository = explorationRepository,
-            templateStorage = templateStorage
+            explorationRepository = explorationRepository
         )
     }
 

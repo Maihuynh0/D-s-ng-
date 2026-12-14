@@ -25,11 +25,11 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.History
-import androidx.compose.material.icons.filled.PhotoCamera
+import androidx.compose.material.icons.filled.MyLocation
 import androidx.compose.material.icons.filled.Radar
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.outlined.History
-import androidx.compose.material.icons.outlined.PhotoCamera
+import androidx.compose.material.icons.outlined.MyLocation
 import androidx.compose.material.icons.outlined.Radar
 import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -108,7 +108,7 @@ fun RoKScoutRootApp(
 
     val runtimeState by viewModel.runtimeState.collectAsStateWithLifecycle()
     val config by viewModel.config.collectAsStateWithLifecycle()
-    val templates by viewModel.templates.collectAsStateWithLifecycle()
+    val calibration by viewModel.calibration.collectAsStateWithLifecycle()
     val sessions by viewModel.sessions.collectAsStateWithLifecycle()
     val logs by viewModel.logs.collectAsStateWithLifecycle()
     val totals by viewModel.totals.collectAsStateWithLifecycle()
@@ -175,10 +175,23 @@ fun RoKScoutRootApp(
         }
     }
 
+    fun openPinScoutCampWithChecks() {
+        if (!runtimeState.permissions.overlayEnabled) {
+            Toast.makeText(
+                context,
+                "Cần quyền Hiển thị trên ứng dụng khác để mở chấm đặt vị trí Trại Trinh Sát.",
+                Toast.LENGTH_SHORT
+            ).show()
+            requestOverlay()
+        } else {
+            viewModel.togglePinScoutCampOverlay()
+        }
+    }
+
     val tabs = listOf(
         TopTabItem(NavRoutes.ROUTE_DASHBOARD, "Điều Khiển", Icons.Filled.Radar, Icons.Outlined.Radar, "tab_dashboard"),
         TopTabItem(NavRoutes.ROUTE_CONFIG, "Cấu Hình", Icons.Filled.Tune, Icons.Outlined.Tune, "tab_config"),
-        TopTabItem(NavRoutes.ROUTE_CALIBRATION, "Mẫu Nút", Icons.Filled.PhotoCamera, Icons.Outlined.PhotoCamera, "tab_calibration"),
+        TopTabItem(NavRoutes.ROUTE_CALIBRATION, "Trinh Sát", Icons.Filled.MyLocation, Icons.Outlined.MyLocation, "tab_calibration"),
         TopTabItem(NavRoutes.ROUTE_LOGS, "Nhật Ký", Icons.Filled.History, Icons.Outlined.History, "tab_logs")
     )
 
@@ -290,7 +303,7 @@ fun RoKScoutRootApp(
                             DashboardScreen(
                                 runtimeState = runtimeState,
                                 config = config,
-                                templates = templates,
+                                calibration = calibration,
                                 totals = totals,
                                 onRequestAccessibility = ::requestAccessibility,
                                 onRequestOverlay = ::requestOverlay,
@@ -339,7 +352,9 @@ fun RoKScoutRootApp(
                                         ).show()
                                     }
                                 },
-                                onOpenTemplatesTab = { navigateToTab(NavRoutes.ROUTE_CALIBRATION) },
+                                onScoutCountChange = viewModel::setScoutCount,
+                                onTogglePinScoutCamp = ::openPinScoutCampWithChecks,
+                                onOpenScoutSetupTab = { navigateToTab(NavRoutes.ROUTE_CALIBRATION) },
                                 onTestScreenScan = { viewModel.testScreenScan() },
                                 onTestCaptchaAlert = { viewModel.testCaptchaAlert() }
                             )
@@ -354,7 +369,6 @@ fun RoKScoutRootApp(
                                 onCollectCavesChange = viewModel::setCollectCaves,
                                 onCollectVillagesChange = viewModel::setCollectVillages,
                                 onStepTimingChange = viewModel::setStepTiming,
-                                onTemplateMatchSettingsChange = viewModel::setTemplateMatchSettings,
                                 onJitterChange = viewModel::setJitterRadius,
                                 onAutoBreakChange = viewModel::setAutoBreak,
                                 onCaptchaSettingsChange = viewModel::setCaptchaSettings
@@ -363,29 +377,12 @@ fun RoKScoutRootApp(
 
                         composable(NavRoutes.ROUTE_CALIBRATION) {
                             CalibrationScreen(
-                                templates = templates,
+                                calibration = calibration,
+                                config = config,
                                 runtimeState = runtimeState,
-                                onSelectTemplateKey = viewModel::selectTemplateKey,
-                                onToggleCaptureOverlay = { key ->
-                                    if (!runtimeState.permissions.overlayEnabled) {
-                                        Toast.makeText(
-                                            context,
-                                            "Cần quyền Hiển thị trên ứng dụng khác để mở khung chụp nút.",
-                                            Toast.LENGTH_SHORT
-                                        ).show()
-                                        requestOverlay()
-                                    } else if (!runtimeState.permissions.mediaProjectionGranted) {
-                                        Toast.makeText(
-                                            context,
-                                            "Cần quyền Quay chụp màn hình để chụp ảnh nút trong game.",
-                                            Toast.LENGTH_SHORT
-                                        ).show()
-                                        requestScreenCapture()
-                                    } else {
-                                        viewModel.toggleCaptureOverlay(key)
-                                    }
-                                },
-                                onDeleteTemplate = viewModel::deleteTemplate,
+                                onScoutCountChange = viewModel::setScoutCount,
+                                onSaveScoutCampPosition = viewModel::saveScoutCampPosition,
+                                onTogglePinOverlay = ::openPinScoutCampWithChecks,
                                 onTestLiveScan = { viewModel.testScreenScan() }
                             )
                         }

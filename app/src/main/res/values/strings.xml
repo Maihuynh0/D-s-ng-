@@ -6,6 +6,6 @@
     <string name="notification_channel_captcha">Cảnh báo Captcha khẩn cấp</string>
     <string name="nav_dashboard">Điều Khiển</string>
     <string name="nav_config">Cấu Hình</string>
-    <string name="nav_calibration">Mẫu Nút</string>
+    <string name="nav_calibration">Trinh Sát</string>
     <string name="nav_logs">Nhật Ký</string>
 </resources>

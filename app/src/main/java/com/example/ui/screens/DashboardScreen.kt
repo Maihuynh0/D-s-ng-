@@ -24,13 +24,12 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Launch
 import androidx.compose.material.icons.filled.AccessibilityNew
-import androidx.compose.material.icons.filled.AddAPhoto
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Explore
 import androidx.compose.material.icons.filled.Layers
+import androidx.compose.material.icons.filled.MyLocation
 import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.Pause
-import androidx.compose.material.icons.filled.PhotoCamera
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Radar
 import androidx.compose.material.icons.filled.ScreenshotMonitor
@@ -42,6 +41,8 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
@@ -64,9 +65,9 @@ import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.data.model.AutomationConfig
 import com.example.data.model.AutomationRuntimeState
-import com.example.data.model.ButtonTemplateInfo
-import com.example.data.model.ButtonTemplateKey
+import com.example.data.model.CalibrationProfile
 import com.example.data.model.EnginePhase
+import com.example.data.model.ScoutActionStep
 import com.example.data.model.ScoutSlotState
 import com.example.data.model.ScoutStatus
 import com.example.ui.TotalsSummary
@@ -85,7 +86,7 @@ import com.example.ui.theme.TextSecondary
 fun DashboardScreen(
     runtimeState: AutomationRuntimeState,
     config: AutomationConfig,
-    templates: Map<ButtonTemplateKey, ButtonTemplateInfo>,
+    calibration: CalibrationProfile,
     totals: TotalsSummary,
     onRequestAccessibility: () -> Unit,
     onRequestOverlay: () -> Unit,
@@ -94,7 +95,9 @@ fun DashboardScreen(
     onToggleOverlay: () -> Unit,
     onToggleAutomation: () -> Unit,
     onLaunchRoK: () -> Unit,
-    onOpenTemplatesTab: () -> Unit,
+    onScoutCountChange: (Int) -> Unit,
+    onTogglePinScoutCamp: () -> Unit,
+    onOpenScoutSetupTab: () -> Unit,
     onTestScreenScan: () -> Unit,
     onTestCaptchaAlert: () -> Unit,
     modifier: Modifier = Modifier
@@ -121,10 +124,20 @@ fun DashboardScreen(
             }
 
             item {
-                TemplateReadinessCard(
-                    templates = templates,
+                ScoutCampQuickSetupCard(
+                    calibration = calibration,
                     config = config,
-                    onOpenTemplatesTab = onOpenTemplatesTab
+                    pinActive = runtimeState.pinScoutCampOverlayActive,
+                    onScoutCountChange = onScoutCountChange,
+                    onTogglePinScoutCamp = onTogglePinScoutCamp,
+                    onOpenScoutSetupTab = onOpenScoutSetupTab
+                )
+            }
+
+            item {
+                MultiScoutStatusCard(
+                    scoutCount = config.scoutCount,
+                    scouts = runtimeState.scouts
                 )
             }
 
@@ -146,10 +159,6 @@ fun DashboardScreen(
             }
 
             item {
-                MultiScoutStatusCard(scouts = runtimeState.scouts)
-            }
-
-            item {
                 ScreenVisionCard(
                     runtimeState = runtimeState,
                     onTestScreenScan = onTestScreenScan,
@@ -163,73 +172,122 @@ fun DashboardScreen(
 }
 
 @Composable
-private fun TemplateReadinessCard(
-    templates: Map<ButtonTemplateKey, ButtonTemplateInfo>,
+private fun ScoutCampQuickSetupCard(
+    calibration: CalibrationProfile,
     config: AutomationConfig,
-    onOpenTemplatesTab: () -> Unit
+    pinActive: Boolean,
+    onScoutCountChange: (Int) -> Unit,
+    onTogglePinScoutCamp: () -> Unit,
+    onOpenScoutSetupTab: () -> Unit
 ) {
-    val requiredKeys = ButtonTemplateKey.entries.filter { it.isRequiredForFogLoop }
-    val capturedCount = requiredKeys.count { templates[it]?.isCaptured == true }
-    val allReady = capturedCount == requiredKeys.size
-
-    Surface(
-        color = TacticalSurface,
-        shape = RoundedCornerShape(16.dp),
-        border = BorderStroke(
-            1.dp,
-            if (allReady) RadarEmerald.copy(alpha = 0.5f) else CommanderGold.copy(alpha = 0.65f)
-        )
+    val camp = calibration.scoutCamp
+    Card(
+        shape = RoundedCornerShape(18.dp),
+        colors = CardDefaults.cardColors(containerColor = TacticalSurface),
+        border = BorderStroke(1.dp, CommanderGold.copy(alpha = 0.5f))
     ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(14.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp)
+        Column(
+            modifier = Modifier.padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            Icon(
-                imageVector = Icons.Filled.PhotoCamera,
-                contentDescription = null,
-                tint = if (allReady) RadarEmerald else CommanderGold,
-                modifier = Modifier.size(26.dp)
-            )
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = if (allReady) {
-                        "Đã đủ $capturedCount/${requiredKeys.size} ảnh mẫu nút"
-                    } else {
-                        "Cần chụp ảnh nút trong game ($capturedCount/${requiredKeys.size})"
-                    },
-                    style = MaterialTheme.typography.titleSmall,
-                    color = MaterialTheme.colorScheme.onSurface
-                )
-                Text(
-                    text = "Giãn cách nút: ${config.stepIntervalMs}ms • Chờ mở bảng: ${config.postTapSettleMs}ms",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = TextSecondary
-                )
-            }
-            FilledTonalButton(
-                onClick = onOpenTemplatesTab,
-                modifier = Modifier
-                    .height(48.dp)
-                    .testTag("open_templates_button"),
-                colors = ButtonDefaults.filledTonalButtonColors(
-                    containerColor = if (allReady) RadarEmerald.copy(alpha = 0.16f) else CommanderGold.copy(alpha = 0.2f),
-                    contentColor = if (allReady) RadarEmerald else CommanderGold
-                ),
-                shape = RoundedCornerShape(10.dp)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 Icon(
-                    imageVector = Icons.Filled.AddAPhoto,
+                    imageVector = Icons.Filled.MyLocation,
                     contentDescription = null,
-                    modifier = Modifier.size(16.dp)
+                    tint = CommanderGold,
+                    modifier = Modifier.size(24.dp)
                 )
-                Spacer(modifier = Modifier.width(4.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "Vị trí Trại Trinh Sát: (${(camp.xRatio * 100).toInt()}%, ${(camp.yRatio * 100).toInt()}%)",
+                        style = MaterialTheme.typography.titleSmall,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    Text(
+                        text = "Tự quét màn hình game • Không cần chụp mẫu nút",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = RadarEmerald
+                    )
+                }
+                FilledTonalButton(
+                    onClick = onTogglePinScoutCamp,
+                    modifier = Modifier
+                        .height(48.dp)
+                        .testTag("dashboard_pin_scout_camp_button"),
+                    colors = ButtonDefaults.filledTonalButtonColors(
+                        containerColor = if (pinActive) AlertCrimson.copy(alpha = 0.2f) else CommanderGold.copy(alpha = 0.2f),
+                        contentColor = if (pinActive) AlertCrimson else CommanderGold
+                    ),
+                    shape = RoundedCornerShape(10.dp)
+                ) {
+                    Text(
+                        text = if (pinActive) "Đóng chấm" else "Đặt TS",
+                        style = MaterialTheme.typography.labelLarge
+                    )
+                }
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                listOf(1, 2, 3).forEach { count ->
+                    val selected = config.scoutCount == count
+                    FilterChip(
+                        selected = selected,
+                        onClick = { onScoutCountChange(count) },
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(48.dp)
+                            .testTag("dashboard_scout_count_$count"),
+                        label = {
+                            Text(
+                                text = "$count Trinh sát",
+                                style = MaterialTheme.typography.labelLarge,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        },
+                        colors = FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = CommanderGold,
+                            selectedLabelColor = ObsidianBackground,
+                            containerColor = TacticalSurfaceElevated,
+                            labelColor = MaterialTheme.colorScheme.onSurface
+                        )
+                    )
+                }
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
                 Text(
-                    text = if (allReady) "Xem mẫu" else "Chụp nút",
-                    style = MaterialTheme.typography.labelLarge
+                    text = "Nhịp bấm: ${config.stepIntervalMs}ms • Chờ bảng: ${config.postTapSettleMs}ms",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = TextSecondary
                 )
+                OutlinedButton(
+                    onClick = onOpenScoutSetupTab,
+                    modifier = Modifier
+                        .height(40.dp)
+                        .testTag("open_scout_tab_button"),
+                    border = BorderStroke(1.dp, TacticalOutline),
+                    contentPadding = PaddingValues(horizontal = 12.dp),
+                    shape = RoundedCornerShape(10.dp)
+                ) {
+                    Text(
+                        text = "Xem sơ đồ 5 bước",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = CommanderGold
+                    )
+                }
             }
         }
     }
@@ -434,6 +492,149 @@ private fun TacticalHeroCard(
 }
 
 @Composable
+private fun MultiScoutStatusCard(
+    scoutCount: Int,
+    scouts: List<ScoutSlotState>
+) {
+    val activeScouts = scouts.filter { it.slotNumber <= scoutCount }
+    val steps = listOf(
+        ScoutActionStep.OPEN_SCOUT,
+        ScoutActionStep.TAP_SPYGLASS,
+        ScoutActionStep.SELECT_FOG,
+        ScoutActionStep.TAP_EXPLORE,
+        ScoutActionStep.RETURN_CITY
+    )
+
+    Card(
+        shape = RoundedCornerShape(18.dp),
+        colors = CardDefaults.cardColors(containerColor = TacticalSurface),
+        border = BorderStroke(1.dp, TacticalOutline)
+    ) {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.Explore,
+                        contentDescription = null,
+                        tint = RadarEmerald
+                    )
+                    Text(
+                        text = "Hành Động Theo Trinh Sát ($scoutCount)",
+                        style = MaterialTheme.typography.titleMedium,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                }
+                Text(
+                    text = "5 bước / lượt",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = CommanderGold
+                )
+            }
+
+            activeScouts.forEach { slot ->
+                val accent = when (slot.status) {
+                    ScoutStatus.RUNNING_ACTION -> CommanderGold
+                    ScoutStatus.EXPLORING -> RadarEmerald
+                    ScoutStatus.COLLECTING -> TacticalAmber
+                    ScoutStatus.IDLE -> TextSecondary
+                    ScoutStatus.DISABLED -> TextMuted
+                }
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(TacticalSurfaceElevated)
+                        .border(
+                            1.dp,
+                            if (slot.status == ScoutStatus.RUNNING_ACTION) CommanderGold.copy(alpha = 0.7f) else TacticalOutline,
+                            RoundedCornerShape(12.dp)
+                        )
+                        .padding(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Trinh sát #${slot.slotNumber}",
+                                style = MaterialTheme.typography.titleSmall,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Text(
+                                text = "${slot.status.labelVi} • ${slot.currentSector}",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = accent
+                            )
+                        }
+                        Column(horizontalAlignment = Alignment.End) {
+                            Text(
+                                text = if (slot.remainingSeconds > 0) "${slot.remainingSeconds}s" else "--",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = accent
+                            )
+                            Text(
+                                text = "${slot.totalDispatches} lượt",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = TextMuted
+                            )
+                        }
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        steps.forEach { step ->
+                            val isCurrent = slot.currentStep == step
+                            val isPassed = slot.currentStep.index > step.index && slot.status == ScoutStatus.RUNNING_ACTION
+                            val bg = when {
+                                isCurrent -> CommanderGold
+                                isPassed -> RadarEmerald.copy(alpha = 0.22f)
+                                else -> ObsidianBackground
+                            }
+                            val fg = when {
+                                isCurrent -> ObsidianBackground
+                                isPassed -> RadarEmerald
+                                else -> TextMuted
+                            }
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clip(RoundedCornerShape(6.dp))
+                                    .background(bg)
+                                    .padding(vertical = 5.dp, horizontal = 3.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = "${step.index}.${step.labelVi.substringBefore(" ")}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = fg,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
 private fun TotalsGridRow(
     runtimeState: AutomationRuntimeState,
     totals: TotalsSummary
@@ -552,7 +753,7 @@ private fun PermissionChecklistCard(
             PermissionRowItem(
                 icon = Icons.Filled.AccessibilityNew,
                 title = "Trợ năng (AccessibilityService)",
-                subtitle = "Chạm chính xác vào nút đã nhận diện trên màn hình",
+                subtitle = "Chạm theo 5 bước tự động trên màn hình game",
                 granted = perms.accessibilityEnabled,
                 buttonTag = "grant_accessibility_button",
                 onAction = onRequestAccessibility
@@ -561,7 +762,7 @@ private fun PermissionChecklistCard(
             PermissionRowItem(
                 icon = Icons.Filled.Layers,
                 title = "Hiển thị trên ứng dụng khác",
-                subtitle = "Bong bóng nổi & Khung chụp ảnh nút trong game",
+                subtitle = "Bong bóng nổi & Chấm tròn đặt vị trí Trại Trinh Sát",
                 granted = perms.overlayEnabled,
                 buttonTag = "grant_overlay_button",
                 onAction = onRequestOverlay
@@ -570,7 +771,7 @@ private fun PermissionChecklistCard(
             PermissionRowItem(
                 icon = Icons.Filled.ScreenshotMonitor,
                 title = "Quay chụp màn hình (MediaProjection)",
-                subtitle = "Bắt buộc để quét dữ liệu trực tiếp trong Rise of Kingdoms",
+                subtitle = "Tự quét Kính lúp, Sương mù, Nút Thăm dò & Về thành phố",
                 granted = perms.mediaProjectionGranted,
                 buttonTag = "grant_capture_button",
                 onAction = onRequestScreenCapture
@@ -672,81 +873,6 @@ private fun PermissionRowItem(
 }
 
 @Composable
-private fun MultiScoutStatusCard(scouts: List<ScoutSlotState>) {
-    Card(
-        shape = RoundedCornerShape(18.dp),
-        colors = CardDefaults.cardColors(containerColor = TacticalSurface),
-        border = BorderStroke(1.dp, TacticalOutline)
-    ) {
-        Column(
-            modifier = Modifier.padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                Icon(
-                    imageVector = Icons.Filled.Explore,
-                    contentDescription = null,
-                    tint = RadarEmerald
-                )
-                Text(
-                    text = "Trạng Thái Đội Trinh Sát",
-                    style = MaterialTheme.typography.titleMedium,
-                    color = MaterialTheme.colorScheme.onSurface
-                )
-            }
-
-            scouts.forEach { slot ->
-                val accent = when (slot.status) {
-                    ScoutStatus.EXPLORING -> RadarEmerald
-                    ScoutStatus.COLLECTING -> CommanderGold
-                    ScoutStatus.RETURNING -> TacticalAmber
-                    ScoutStatus.IDLE -> TextSecondary
-                    ScoutStatus.DISABLED -> TextMuted
-                }
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(TacticalSurfaceElevated)
-                        .border(1.dp, TacticalOutline, RoundedCornerShape(12.dp))
-                        .padding(horizontal = 12.dp, vertical = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = "Trinh sát #${slot.slotNumber}",
-                            style = MaterialTheme.typography.titleSmall,
-                            color = MaterialTheme.colorScheme.onSurface
-                        )
-                        Text(
-                            text = "${slot.status.labelVi} • ${slot.currentSector}",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = accent
-                        )
-                    }
-                    Column(horizontalAlignment = Alignment.End) {
-                        Text(
-                            text = if (slot.remainingSeconds > 0) "${slot.remainingSeconds}s" else "--",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = accent
-                        )
-                        Text(
-                            text = "${slot.totalDispatches} lượt",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = TextMuted
-                        )
-                    }
-                }
-            }
-        }
-    }
-}
-
-@Composable
 private fun ScreenVisionCard(
     runtimeState: AutomationRuntimeState,
     onTestScreenScan: () -> Unit,
@@ -818,10 +944,20 @@ private fun ScreenVisionCard(
 
             Row(
                 modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                VisionBadge("Kính lúp", snap.spyglassDetected, Modifier.weight(1f))
+                VisionBadge("Thăm dò", snap.exploreBtnDetected, Modifier.weight(1f))
+                VisionBadge("Về TP", snap.returnCityDetected, Modifier.weight(1f))
+                VisionBadge("Hang/Làng", snap.caveOrVillageDetected, Modifier.weight(1f))
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
                 Text(
-                    text = "Khớp nút: ${snap.matchedSummary}",
+                    text = snap.matchedSummary,
                     style = MaterialTheme.typography.bodySmall,
                     color = CommanderGold,
                     modifier = Modifier.weight(1f),
@@ -887,5 +1023,31 @@ private fun ScreenVisionCard(
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun VisionBadge(
+    label: String,
+    detected: Boolean,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        modifier = modifier,
+        color = if (detected) RadarEmerald.copy(alpha = 0.16f) else TacticalSurfaceElevated,
+        shape = RoundedCornerShape(8.dp),
+        border = BorderStroke(
+            1.dp,
+            if (detected) RadarEmerald.copy(alpha = 0.5f) else TacticalOutline
+        )
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall,
+            color = if (detected) RadarEmerald else TextMuted,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.padding(horizontal = 6.dp, vertical = 6.dp)
+        )
     }
 }

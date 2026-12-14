@@ -3,6 +3,7 @@ package com.example
 import com.example.data.model.CalibrationPresets
 import com.example.data.model.CalibrationTargetKey
 import com.example.data.model.NormalizedPoint
+import com.example.data.model.ScoutActionStep
 import com.example.engine.Humanizer
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -49,5 +50,16 @@ class ScoutEngineUnitTest {
         assertEquals(0.66f, updated.fogTarget.xRatio, 0.0001f)
         assertEquals(0.33f, updated.fogTarget.yRatio, 0.0001f)
         assertEquals(base.scoutCamp, updated.scoutCamp)
+    }
+
+    @Test
+    fun scoutActionSteps_followExactFiveStepOrder() {
+        val steps = ScoutActionStep.entries.filter { it != ScoutActionStep.NONE }
+        assertEquals(5, steps.size)
+        assertEquals(listOf(1, 2, 3, 4, 5), steps.map { it.index })
+        assertEquals(
+            listOf("Mở trinh sát", "Kính lúp", "Chọn sương", "Thăm dò", "Về thành phố"),
+            steps.map { it.labelVi }
+        )
     }
 }

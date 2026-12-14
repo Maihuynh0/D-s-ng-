@@ -5,11 +5,8 @@ import androidx.lifecycle.viewModelScope
 import com.example.RoKScoutApplication
 import com.example.data.local.ExplorationRepository
 import com.example.data.local.PreferencesRepository
-import com.example.data.local.TemplateStorage
 import com.example.data.model.AutomationConfig
 import com.example.data.model.AutomationRuntimeState
-import com.example.data.model.ButtonTemplateInfo
-import com.example.data.model.ButtonTemplateKey
 import com.example.data.model.CalibrationPresets
 import com.example.data.model.CalibrationProfile
 import com.example.data.model.ExplorationLogEntity
@@ -33,13 +30,10 @@ data class TotalsSummary(
 class MainViewModel(
     private val preferencesRepository: PreferencesRepository = RoKScoutApplication.instance.preferencesRepository,
     private val explorationRepository: ExplorationRepository = RoKScoutApplication.instance.explorationRepository,
-    private val templateStorage: TemplateStorage = RoKScoutApplication.instance.templateStorage,
     private val coordinator: AutomationCoordinator = RoKScoutApplication.instance.coordinator
 ) : ViewModel() {
 
     val runtimeState: StateFlow<AutomationRuntimeState> = coordinator.runtimeState
-
-    val templates: StateFlow<Map<ButtonTemplateKey, ButtonTemplateInfo>> = templateStorage.templatesFlow
 
     val config: StateFlow<AutomationConfig> = preferencesRepository.configFlow
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), AutomationConfig())
@@ -81,6 +75,11 @@ class MainViewModel(
     fun testScreenScan() = coordinator.triggerDiagnosticScanAndCaptchaTest(simulateCaptcha = false)
 
     fun testCaptchaAlert() = coordinator.triggerDiagnosticScanAndCaptchaTest(simulateCaptcha = true)
+
+    fun togglePinScoutCampOverlay() = coordinator.togglePinScoutCampOverlay()
+
+    fun saveScoutCampPosition(xRatio: Float, yRatio: Float) =
+        coordinator.saveScoutCampPosition(xRatio, yRatio)
 
     fun setScoutCount(count: Int) {
         viewModelScope.launch {
@@ -124,17 +123,6 @@ class MainViewModel(
         }
     }
 
-    fun setTemplateMatchSettings(threshold: Float, strictOnly: Boolean) {
-        viewModelScope.launch {
-            preferencesRepository.updateConfig {
-                it.copy(
-                    matchThreshold = threshold.coerceIn(0.60f, 0.92f),
-                    strictTemplateOnly = strictOnly
-                )
-            }
-        }
-    }
-
     fun setJitterRadius(radiusPx: Int) {
         viewModelScope.launch {
             preferencesRepository.updateConfig { it.copy(jitterRadiusPx = radiusPx.coerceIn(0, 24)) }
@@ -164,12 +152,6 @@ class MainViewModel(
             }
         }
     }
-
-    fun selectTemplateKey(key: ButtonTemplateKey) = coordinator.selectTemplateKey(key)
-
-    fun toggleCaptureOverlay(key: ButtonTemplateKey? = null) = coordinator.toggleCaptureOverlay(key)
-
-    fun deleteTemplate(key: ButtonTemplateKey) = coordinator.deleteTemplate(key)
 
     fun clearHistory() {
         viewModelScope.launch {
